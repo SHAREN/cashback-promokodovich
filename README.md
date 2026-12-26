@@ -5,29 +5,29 @@
 ## Что входит
 
 - **Hermes + SQLite** — источник истины по банкам, месяцам и категориям.
-- **PWA** — мобильная страница с текущими кэшбэками.
+- **PWA** — мобильная страница с кэшбэками за любой выбранный месяц и отдельными профилями Пользователь 1 и Пользователь 2. Единая кнопка с карандашом включает режим редактирования, плюс внизу позволяет добавить банк или перенести категории, корзина скрывает банк в профиле без удаления истории.
 - **Офлайн-режим** — после первого открытия последняя версия остаётся на телефоне и показывается сразу, а свежие данные подтягиваются уже после запуска.
 - **Hermes-задачи** — контроль незаполненных банков и напоминание перед новым месяцем.
 
 Рабочая PWA:
 
-`https://webuirenat.duckdns.org/cashback/`
+`https://example.invalid/cashback/`
 
 ## Текущая архитектура
 
 Источник истины находится в живом Hermes:
 
-- CLI: `/home/renat/.hermes/cashback-promokodovich/cashback_promokodovich.py`
-- SQLite: `/home/renat/.hermes/cashback-promokodovich/cashback.sqlite3`
-- Skill: `/home/renat/.hermes/skills/cashback-promokodovich/SKILL.md`
+- CLI: `~/.hermes/cashback-promokodovich/cashback_promokodovich.py`
+- SQLite: `~/.hermes/cashback-promokodovich/cashback.sqlite3`
+- Skill: `~/.hermes/skills/cashback-promokodovich/SKILL.md`
 
 Веб-часть развёрнута в:
 
-- `/var/www/webuirenat-fallback/cashback/`
+- `/var/www/example/cashback/`
 
 При изменении данных через CLI Hermes автоматически формирует:
 
-- `/var/www/webuirenat-fallback/cashback/data.json`
+- `/var/www/example/cashback/data.json`
 
 PWA читает этот JSON и хранит последнюю успешную копию локально.
 
@@ -41,7 +41,10 @@ Service Worker отдельно кэширует HTML, CSS, JavaScript, manifest
 
 Интерфейс намеренно простой:
 
-- текущий месяц;
+- выбор текущего, прошлого или будущего месяца;
+- выбор профиля пользователя;
+- создание нового банка/категории и редактирование существующих через отдельный код доступа;
+- перенос категорий из прошлого месяца как неподтверждённого черновика;
 - карточка каждого активного банка;
 - процент и название каждой категории;
 - пометка, если банк ещё не заполнен;
@@ -59,3 +62,4 @@ Service Worker отдельно кэширует HTML, CSS, JavaScript, manifest
 
 - [Архитектура](docs/ARCHITECTURE.md)
 - [Развёртывание и восстановление](docs/DEPLOYMENT.md)
+- [Ручной редактор, безопасность и API](docs/WEB_EDITOR.md)
