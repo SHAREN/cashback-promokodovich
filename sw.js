@@ -1,12 +1,24 @@
-const CACHE = "cashback-promokodovich-v5";
+const CACHE = "cashback-promokodovich-v17";
 const SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./editor.js",
   "./manifest.json",
-  "./icon-192.png",
-  "./icon-512.png"
+  "./brand-mascot-v3.png",
+  "./app-icon-192-v3.png",
+  "./app-icon-512-v3.png",
+  "./assets/banks/vtb.png",
+  "./assets/banks/alfa.png",
+  "./assets/banks/sber.png",
+  "./assets/banks/ozon.png",
+  "./assets/banks/ak-bars-bank.png",
+  "./assets/banks/yandeks-pey.png",
+  "./assets/banks/wildberries-bank.png",
+  "./assets/banks/t-bank.png",
+  "./assets/banks/apelsin-pay-alfa-bank.png",
+  "./assets/banks/avito-koshelek.png"
 ];
 
 self.addEventListener("install", event => {
@@ -70,6 +82,27 @@ async function cachedPageFirst(request, event) {
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
+
+  // Never cache login, session or write endpoints. Month snapshots are keyed by full URL.
+  if (url.pathname.startsWith("/cashback/api/")) {
+    if (url.pathname.endsWith("/month")) {
+      event.respondWith((async () => {
+        const cache = await caches.open(CACHE);
+        try {
+          const response = await fetch(event.request);
+          if (response.ok) await cache.put(event.request, response.clone());
+          return response;
+        } catch (error) {
+          const cached = await cache.match(event.request);
+          if (cached) return cached;
+          throw error;
+        }
+      })());
+    } else {
+      event.respondWith(fetch(event.request));
+    }
+    return;
+  }
 
   if (url.pathname.endsWith("/data.json")) {
     event.respondWith(networkFirstData(event.request));

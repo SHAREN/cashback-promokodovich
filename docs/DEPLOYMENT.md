@@ -4,9 +4,9 @@
 
 Исходники PWA находятся в этом репозитории. В рабочей системе статические файлы копируются в:
 
-`/var/www/webuirenat-fallback/cashback/`
+`/var/www/example/cashback/`
 
-Основной Nginx уже раздаёт `/var/www/webuirenat-fallback`, поэтому отдельный веб-сервис для PWA не нужен.
+Основной Nginx уже раздаёт `/var/www/example`, поэтому отдельный веб-сервис для PWA не нужен.
 
 После изменений JavaScript/CSS/Service Worker:
 
@@ -19,8 +19,8 @@
 
 Живые файлы:
 
-- `/home/renat/.hermes/cashback-promokodovich/cashback_promokodovich.py`
-- `/home/renat/.hermes/skills/cashback-promokodovich/SKILL.md`
+- `~/.hermes/cashback-promokodovich/cashback_promokodovich.py`
+- `~/.hermes/skills/cashback-promokodovich/SKILL.md`
 
 В `hermes/` этого репозитория лежит снимок этих файлов для истории и восстановления.
 
@@ -30,7 +30,7 @@ SQLite-база намеренно не коммитится. При восст�
 
 Проверить:
 
-- PWA открывается по `https://webuirenat.duckdns.org/cashback/`;
+- PWA открывается по `https://example.invalid/cashback/`;
 - `data.json` доступен;
 - текущие банки и категории отображаются;
 - после одного онлайн-открытия приложение запускается в авиарежиме;
