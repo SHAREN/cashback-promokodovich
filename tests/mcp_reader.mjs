@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 let input="";
 for await(const chunk of process.stdin) input+=chunk;
-const {port,token,expected}=JSON.parse(input);
-const url="http://127.0.0.1:"+port+"/mcp";
+const {port,path="/mcp",token,expected}=JSON.parse(input);
+const url="http://127.0.0.1:"+port+path;
 let session, protocol;
 let id=0;
 async function rpc(method,params={},notify=false){

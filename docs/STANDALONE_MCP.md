@@ -67,3 +67,5 @@ python tests/weekly_pwa_compat.py
 ```
 
 Дополнительно: `npm ci --prefix tests/oidc_fixture --ignore-scripts`, `python -m pip install Authlib==1.10.0`, `python tests/oidc_fixture/check.py`. Тестовая OIDC-служба oidc-provider доступна только на loopback и уничтожается вместе с данными. Настоящий вход и согласие тестового профиля, S256 PKCE, проверяемый тестовый TLS, пять секунд жизни access token, последующий штатный refresh без подмены времени. Это проверка реального локального протокола, **не** подключение ChatGPT/Dot. Логи с кодами и токенами не сохранять.
+
+Для выделенного временного защищённого стенда ресурс может быть по нейтральному префиксу, например `https://test.example.invalid/cashback-stage/mcp`. MCP SDK слушает тот же путь; RFC 9728 metadata находится по `/.well-known/oauth-protected-resource/cashback-stage/mcp`. Не удаляйте префикс при проксировании MCP, а issuer и resource должны совпадать с выдаваемыми токенами. Использовать отдельную синтетическую БД и штатный OIDC-провайдер с собственным пользователем, закрывать стенд по сроку.

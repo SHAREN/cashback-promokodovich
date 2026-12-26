@@ -1,6 +1,7 @@
 """OAuth resource-server boundary. Authentication and refresh belong to the IdP."""
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 import jwt
@@ -21,7 +22,7 @@ def api_url(text, resource=False):
         or u.query
     ):
         raise ValueError("Expected a canonical HTTPS URL")
-    if resource and u.path != "/mcp":
+    if resource and not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/mcp", u.path):
         raise ValueError("Resource URL must end in /mcp")
     return text
 

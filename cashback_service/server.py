@@ -83,6 +83,7 @@ def build(settings, store):
         auth=auth,
         host="127.0.0.1",
         port=port,
+        streamable_http_path=remote.path,
         session_idle_timeout=300,
         max_sessions=64,
         max_request_body_size=100_000,
@@ -201,7 +202,7 @@ def build(settings, store):
         return await change(ctx, bank, period, revision, entries, False)
 
     app = svc.streamable_http_app()
-    path = "/.well-known/oauth-protected-resource/mcp"
+    path = "/.well-known/oauth-protected-resource" + remote.path
     # Issuer identifiers must match AS discovery exactly, including a possible trailing slash.
     # AnyHttpUrl intentionally normalizes both spellings; preserve the registered identifier.
     svc.metadata_url = f"https://{remote.netloc}{path}"

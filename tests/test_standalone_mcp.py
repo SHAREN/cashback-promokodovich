@@ -38,7 +38,7 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
         (self.root / "keys.json").write_text(json.dumps({"keys": [public]}))
         self.config = {
             "issuer": "https://issuer.invalid",
-            "resource": "https://cashback.invalid/mcp",
+            "resource": "https://cashback.invalid/stage-test/mcp",
             "jwks_file": "keys.json",
             "port": self.port,
             "subject_profiles": {"A": "primary", "B": "secondary"},
@@ -107,7 +107,9 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
         for _ in range(100):
             try:
                 if (
-                    await self.http.get("/.well-known/oauth-protected-resource/mcp")
+                    await self.http.get(
+                        "/.well-known/oauth-protected-resource/stage-test/mcp"
+                    )
                 ).status_code == 200:
                     break
             except httpx.ConnectError:
@@ -148,7 +150,9 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(
             headers={"Authorization": "Bearer " + token}, trust_env=False
         ) as http:
-            async with streamable_http_client(self.url + "/mcp", http_client=http) as (
+            async with streamable_http_client(
+                self.url + "/stage-test/mcp", http_client=http
+            ) as (
                 r,
                 w,
                 sid,
@@ -170,7 +174,7 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
             return data.get("result", data) if data else None
 
     async def test_boundaries_and_clients(self):
-        m = await self.http.get("/.well-known/oauth-protected-resource/mcp")
+        m = await self.http.get("/.well-known/oauth-protected-resource/stage-test/mcp")
         self.assertEqual(set(m.json()["scopes_supported"]), {READ, WRITE})
         self.assertEqual(m.json()["resource"], self.config["resource"])
         self.assertEqual(m.json()["authorization_servers"], [self.config["issuer"]])
@@ -184,14 +188,15 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
             self.token(iss="https://bad.invalid"),
         ]:
             r = await self.http.post(
-                "/mcp", headers={"Authorization": "Bearer " + value} if value else {}
+                "/stage-test/mcp",
+                headers={"Authorization": "Bearer " + value} if value else {},
             )
             self.assertEqual(r.status_code, 401)
             self.assertIn("resource_metadata", r.headers["www-authenticate"])
         self.assertEqual(
             (
                 await self.http.post(
-                    "/mcp",
+                    "/stage-test/mcp",
                     headers={"Authorization": "Bearer " + self.token(scope=WRITE)},
                 )
             ).status_code,
@@ -210,7 +215,7 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
             )
             # Session IDs must not become bearer surrogates across profiles.
             stolen = await self.http.post(
-                "/mcp",
+                "/stage-test/mcp",
                 headers={
                     "authorization": "Bearer " + self.token(sub="B"),
                     "Mcp-Session-Id": sid(),
@@ -305,6 +310,7 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
                 json.dumps(
                     {
                         "port": self.port,
+                        "path": "/stage-test/mcp",
                         "token": self.token(client_id="two"),
                         "expected": "Synthetic fuel",
                     }
