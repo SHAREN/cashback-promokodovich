@@ -22,14 +22,14 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "hermes"))
 import cashback_promokodovich as catalog  # noqa: E402
 
-AUTH_PATH = Path(os.environ.get(
+AUTH_PATH = Path(catalog.setting(
     "CASHBACK_AUTH_FILE",
     str(catalog.HOME / "cashback-promokodovich" / "web_edit_auth.json"),
 ))
-PORT = int(os.environ.get("CASHBACK_API_PORT", "18817"))
+PORT = int(catalog.setting("CASHBACK_API_PORT", "18817"))
 COOKIE = "cashback_edit"
 SESSION_AGE = 30 * 86400
-ORIGIN = os.environ.get("CASHBACK_ORIGIN", "https://example.invalid")
+ORIGIN = catalog.setting("CASHBACK_ORIGIN", "https://example.invalid")
 MAX_BODY = 32 * 1024
 
 app = Flask(__name__)

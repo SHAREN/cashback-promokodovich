@@ -15,17 +15,44 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-# Deployment-specific settings are deliberately outside the repository.
-HOME = Path(os.environ.get("CASHBACK_HERMES_HOME", str(Path.home() / ".hermes")))
+# Shared, private runtime settings for direct CLI, scheduled jobs and editor.
+# The file is optional for fresh synthetic installs; explicit environment settings win.
+CONFIG_KEYS = {
+    "CASHBACK_HERMES_HOME", "CASHBACK_WEB_DATA", "CASHBACK_HELPER_ROOT",
+    "CASHBACK_TIMEZONE", "CASHBACK_DEFAULT_PROFILE", "CASHBACK_PROFILES_JSON",
+    "CASHBACK_ORIGIN", "CASHBACK_AUTH_FILE", "CASHBACK_API_PORT",
+}
+def load_runtime_config() -> dict[str, str]:
+    location = Path(os.environ.get("CASHBACK_HERMES_HOME", str(Path.home() / ".hermes")))
+    explicit = os.environ.get("CASHBACK_CONFIG_FILE")
+    path = Path(explicit) if explicit else location / "cashback-promokodovich" / "runtime-config.json"
+    if not path.is_file():
+        if explicit:
+            raise ValueError("Explicit runtime configuration file is missing")
+        return {}
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise ValueError("Runtime configuration must be owner-only")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data).difference(CONFIG_KEYS) or any(not isinstance(v, str) for v in data.values()):
+        raise ValueError("Invalid runtime configuration schema")
+    return data
+
+
+RUNTIME_CONFIG = load_runtime_config()
+def setting(key: str, default: str) -> str:
+    return os.environ.get(key, RUNTIME_CONFIG.get(key, default))
+
+
+HOME = Path(setting("CASHBACK_HERMES_HOME", str(Path.home() / ".hermes")))
 DEFAULT_DB = HOME / "cashback-promokodovich" / "cashback.sqlite3"
-WEB_DATA_PATH = Path(os.environ.get("CASHBACK_WEB_DATA", str(HOME / "cashback-promokodovich" / "data.json")))
-HELPER_ROOT = Path(os.environ.get("CASHBACK_HELPER_ROOT", str(HOME / "helpers")))
+WEB_DATA_PATH = Path(setting("CASHBACK_WEB_DATA", str(HOME / "cashback-promokodovich" / "data.json")))
+HELPER_ROOT = Path(setting("CASHBACK_HELPER_ROOT", str(HOME / "helpers")))
 LIFE_ASSISTANT = HELPER_ROOT / "life_assistant.py"
 LIFE_CONTEXT = HELPER_ROOT / "life_context.py"
 PEOPLE_REMINDERS = HELPER_ROOT / "people_reminders.py"
-TZ = ZoneInfo(os.environ.get("CASHBACK_TIMEZONE", "UTC"))
-DEFAULT_PERSON_KEY = os.environ.get("CASHBACK_DEFAULT_PROFILE", "primary")
-SEED_PROFILES = json.loads(os.environ.get("CASHBACK_PROFILES_JSON", '[["primary","Profile 1","primary"],["secondary","Profile 2","secondary"]]'))
+TZ = ZoneInfo(setting("CASHBACK_TIMEZONE", "UTC"))
+DEFAULT_PERSON_KEY = setting("CASHBACK_DEFAULT_PROFILE", "primary")
+SEED_PROFILES = json.loads(setting("CASHBACK_PROFILES_JSON", '[["primary","Profile 1","primary"],["secondary","Profile 2","secondary"]]'))
 if (not isinstance(SEED_PROFILES, list) or not SEED_PROFILES or
     any(not isinstance(p, list) or len(p) != 3 or
         any(not isinstance(v, str) or not v for v in p) or
@@ -84,6 +111,86 @@ def ru_month_genitive(period: str) -> str:
     names = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
     y, m = map(int, period.split("-"))
     return f"{names[m-1]} {y}"
+
+
+def week_period(on_date: date) -> str:
+    year, week, _ = on_date.isocalendar()
+    return f"{year:04d}-W{week:02d}"
+
+
+def week_bounds(period: str) -> tuple[date, date]:
+    match = re.fullmatch(r"([0-9]{4})-W([0-9]{2})", period)
+    if not match or int(match[1]) < 2000:
+        raise ValueError("Неделя должна быть в формате YYYY-Www или current")
+    start = date.fromisocalendar(int(match[1]), int(match[2]), 1)
+    return start, date.fromordinal(min(start.toordinal() + 6, date.max.toordinal()))
+
+
+def selected_period(month: str | None, week: str | None) -> str:
+    if week is None:
+        return valid_month(month)
+    if week == "current":
+        return week_period(datetime.now(TZ).date())
+    week_bounds(week)
+    return week
+
+
+def period_label(period: str) -> str:
+    if "-W" not in period:
+        return ru_month(period)
+    start, end = week_bounds(period)
+    return f"неделя {start:%d.%m.%Y}–{end:%d.%m.%Y}"
+
+
+def require_alfa_week(bank: sqlite3.Row, period: str) -> None:
+    week_bounds(period)
+    if bank["slug"] != "alfa":
+        raise ValueError("Недельный выбор доступен только для Альфы, не Апельсинки")
+
+
+def add_period_arguments(command: argparse.ArgumentParser) -> None:
+    group = command.add_mutually_exclusive_group()
+    group.add_argument("--month")
+    group.add_argument("--week")
+
+
+def weekly_missing(conn: sqlite3.Connection, person_key: str, period: str) -> list[str]:
+    return [
+        bank["name"] for bank in profile_banks(conn, person_key)
+        if bank["slug"] == "alfa"
+        and conn.execute("SELECT 1 FROM weekly_banks WHERE person_key=? AND bank_id=?",
+                         (person_key, bank["id"])).fetchone()
+        and conn.execute("SELECT count(*) FROM cashbacks WHERE person_key=? AND bank_id=? AND period=?",
+                         (person_key, bank["id"], period)).fetchone()[0] != 1
+    ]
+
+
+def add_week_choice(conn: sqlite3.Connection, person_key: str, bank: sqlite3.Row, period: str,
+                    entry: dict[str, Any], source_type: str, source_ref: str) -> None:
+    require_alfa_week(bank, period)
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("SELECT category_key FROM cashbacks WHERE person_key=? AND bank_id=? AND period=?",
+                               (person_key, bank["id"], period)).fetchall()
+        if current and (len(current) != 1 or current[0]["category_key"] != norm(str(entry["category"]))):
+            raise ValueError("Выбор на неделю уже сохранён; для явной замены используй replace-json --week")
+        upsert_cashback(conn, person_key, bank["id"], period, entry, source_type, source_ref)
+        set_month_complete(conn, person_key, bank["id"], period, True)
+
+
+def replace_week(conn: sqlite3.Connection, person_key: str, bank_name: str, period: str,
+                 entries: list[dict[str, Any]], source_type: str, source_ref: str) -> int:
+    bank = resolve_bank(conn, bank_name)
+    require_alfa_week(bank, period)
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        raise ValueError("За неделю сохраняется ровно одна явно выбранная категория")
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM cashbacks WHERE person_key=? AND bank_id=? AND period=?",
+                     (person_key, bank["id"], period))
+        upsert_cashback(conn, person_key, bank["id"], period, entries[0], source_type, source_ref)
+        set_month_complete(conn, person_key, bank["id"], period, True)
+    return 1
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -301,6 +408,11 @@ def init_db(conn: sqlite3.Connection) -> None:
             notification_date TEXT NOT NULL,
             sent_at TEXT NOT NULL,
             PRIMARY KEY (person_key, period, notification_date)
+        );
+        CREATE TABLE IF NOT EXISTS weekly_banks (
+            person_key TEXT NOT NULL REFERENCES profiles(person_key) ON DELETE CASCADE,
+            bank_id INTEGER NOT NULL REFERENCES banks(id) ON DELETE CASCADE,
+            PRIMARY KEY (person_key, bank_id)
         );
         CREATE TABLE IF NOT EXISTS profile_banks (
             person_key TEXT NOT NULL REFERENCES profiles(person_key) ON DELETE CASCADE,
@@ -555,7 +667,9 @@ def format_summary(conn: sqlite3.Connection, person_key: str, period: str, only_
     else:
         banks = profile_banks(conn, profile["person_key"])
         banks = sorted(banks, key=lambda bank: (bank["reward_type"] == "points", bank["id"]))
-    lines = [f"Cashback Промокодович — {profile['name']} — {ru_month(period)}"]
+    if "-W" in period:
+        banks = [bank for bank in banks if bank["slug"] == "alfa"]
+    lines = [f"Cashback Промокодович — {profile['name']} — {period_label(period)}"]
     last_reward_type = None
     for bank in banks:
         reward_type = bank["reward_type"] if "reward_type" in bank.keys() else "rubles"
@@ -597,6 +711,8 @@ def summary_json(conn: sqlite3.Connection, person_key: str, period: str) -> dict
         "banks": [],
     }
     for bank in profile_banks(conn, profile["person_key"]):
+        if "-W" in period and bank["slug"] != "alfa":
+            continue
         rows = conn.execute(
             "SELECT category,cashback,limit_text,conditions,note,source_type,source_ref,updated_at FROM cashbacks "
             "WHERE person_key=? AND bank_id=? AND period=? ORDER BY category COLLATE NOCASE",
@@ -611,8 +727,34 @@ def summary_json(conn: sqlite3.Connection, person_key: str, period: str) -> dict
     return result
 
 
-def web_payload(conn: sqlite3.Connection, period: str | None = None) -> dict[str, Any]:
-    period = valid_month(period)
+def weekly_entries_for_month(conn: sqlite3.Connection, person_key: str, bank: sqlite3.Row,
+                             period: str, on_date: date) -> list[dict[str, Any]]:
+    if bank["slug"] != "alfa":
+        return []
+    month_start = date.fromisoformat(period + "-01")
+    start = month_start - timedelta(days=month_start.weekday())
+    result = []
+    while start <= on_date and (start < month_start or start.strftime("%Y-%m") == period):
+        week = week_period(start)
+        rows = conn.execute(
+            "SELECT category,cashback,limit_text,conditions,note,updated_at FROM cashbacks "
+            "WHERE person_key=? AND bank_id=? AND period=?",
+            (person_key, bank["id"], week),
+        ).fetchall()
+        if len(rows) == 1:
+            week_start, week_end = week_bounds(week)
+            result.append({**dict(rows[0]), "week": week, "week_label": period_label(week),
+                           "week_start": week_start.isoformat(), "week_end": week_end.isoformat()})
+        if start.toordinal() + 7 > date.max.toordinal():
+            break
+        start += timedelta(days=7)
+    return result
+
+
+def web_payload(conn: sqlite3.Connection, period: str | None = None, *,
+                on_date: date | None = None) -> dict[str, Any]:
+    on_date = on_date or datetime.now(TZ).date()
+    period = valid_month(period or on_date.strftime("%Y-%m"))
     profiles_payload: list[dict[str, Any]] = []
     update_times: list[str] = []
 
@@ -630,7 +772,8 @@ def web_payload(conn: sqlite3.Connection, period: str | None = None) -> dict[str
             ).fetchone()
             if status and status["updated_at"]:
                 update_times.append(status["updated_at"])
-            for row in rows:
+            weekly = weekly_entries_for_month(conn, profile["person_key"], bank, period, on_date)
+            for row in [*rows, *weekly]:
                 if row["updated_at"]:
                     update_times.append(row["updated_at"])
             banks.append({
@@ -639,6 +782,7 @@ def web_payload(conn: sqlite3.Connection, period: str | None = None) -> dict[str
                 "reward_type": bank["effective_reward_type"] if "effective_reward_type" in bank.keys() else bank["reward_type"],
                 "complete": bool(status and status["complete"]),
                 "entries": [dict(row) for row in rows],
+                "weekly_entries": weekly,
             })
         profiles_payload.append({
             "key": profile["person_key"],
@@ -652,6 +796,7 @@ def web_payload(conn: sqlite3.Connection, period: str | None = None) -> dict[str
         "period": period,
         "period_label": ru_month(period).capitalize(),
         "generated_at": now_iso(),
+        "calendar_timezone": TZ.key,
         "updated_at": max(update_times) if update_times else now_iso(),
         "default_profile": DEFAULT_PERSON_KEY,
         "profiles": profiles_payload,
@@ -868,10 +1013,14 @@ def send_daily_missing(
         return False
 
     bullets = "\n".join(f"• {name}" for name in missing)
-    message = (
-        f"На {ru_month(period)} ещё не заполнены кэшбэки:\n{bullets}\n"
-        "Пришли скриншоты или напиши категории. По каждому банку задача останется активной до полного заполнения."
-    )
+    if "-W" in period:
+        message = (f"Ещё не заполнены недельные кэшбэки ({period_label(period)}):\n{bullets}\n"
+                   "Пришли одну категорию, которую выбрал в Альфе (не Апельсинка).")
+    else:
+        message = (
+            f"На {ru_month(period)} ещё не заполнены кэшбэки:\n{bullets}\n"
+            "Пришли скриншоты или напиши категории. По каждому банку задача останется активной до полного заполнения."
+        )
     proc = subprocess.run(
         [
             "python3", str(PEOPLE_REMINDERS), "send", profile["name"], message,
@@ -934,6 +1083,10 @@ def daily_sync(
     notified = False
     if notify and missing and not dry_run:
         notified = send_daily_missing(conn, profile, period, missing, on_date)
+    week = week_period(on_date)
+    missing_week = weekly_missing(conn, person_key, week) if on_date.weekday() == 0 else []
+    weekly_notified = bool(notify and missing_week and not dry_run
+                           and send_daily_missing(conn, profile, week, missing_week, on_date))
 
     return {
         "person": {"key": person_key, "name": profile["name"]},
@@ -943,6 +1096,9 @@ def daily_sync(
         "created_tasks": created,
         "completed_tasks": completed,
         "notified": notified,
+        "weekly_period": week,
+        "weekly_missing": missing_week,
+        "weekly_notified": weekly_notified,
     }
 
 
@@ -1040,7 +1196,7 @@ def parser() -> argparse.ArgumentParser:
 
     add = sub.add_parser("add")
     add.add_argument("--bank", required=True)
-    add.add_argument("--month")
+    add_period_arguments(add)
     add.add_argument("--person", default=DEFAULT_PERSON_KEY)
     add.add_argument("--category", required=True)
     add.add_argument("--cashback", default="")
@@ -1052,7 +1208,7 @@ def parser() -> argparse.ArgumentParser:
 
     rep = sub.add_parser("replace-json")
     rep.add_argument("--bank", required=True)
-    rep.add_argument("--month")
+    add_period_arguments(rep)
     rep.add_argument("--person", default=DEFAULT_PERSON_KEY)
     src = rep.add_mutually_exclusive_group(required=True)
     src.add_argument("--json")
@@ -1064,15 +1220,24 @@ def parser() -> argparse.ArgumentParser:
     clear.add_argument("--bank", required=True)
     clear.add_argument("--month")
     clear.add_argument("--person", default=DEFAULT_PERSON_KEY)
+    clear_week = sub.add_parser("clear-week")
+    clear_week.add_argument("--bank", required=True)
+    clear_week.add_argument("--week", required=True)
+    clear_week.add_argument("--person", default=DEFAULT_PERSON_KEY)
+
+    weekly = sub.add_parser("bank-weekly")
+    weekly.add_argument("bank")
+    weekly.add_argument("mode", choices=["on", "off"])
+    weekly.add_argument("--person", default=DEFAULT_PERSON_KEY)
 
     ls = sub.add_parser("list")
-    ls.add_argument("--month")
+    add_period_arguments(ls)
     ls.add_argument("--bank")
     ls.add_argument("--person", default=DEFAULT_PERSON_KEY)
     ls.add_argument("--json", action="store_true")
 
     miss = sub.add_parser("missing")
-    miss.add_argument("--month")
+    add_period_arguments(miss)
     miss.add_argument("--person", default=DEFAULT_PERSON_KEY)
 
     mark = sub.add_parser("mark-complete")
@@ -1085,7 +1250,7 @@ def parser() -> argparse.ArgumentParser:
     unmark.add_argument("--person", default=DEFAULT_PERSON_KEY)
 
     ds = sub.add_parser("daily-sync")
-    ds.add_argument("--date", help="YYYY-MM-DD; по умолчанию сегодня Asia/Yekaterinburg")
+    ds.add_argument("--date", help="YYYY-MM-DD; по умолчанию сегодня в настроенном часовом поясе")
     ds.add_argument("--month")
     ds.add_argument("--person", default=DEFAULT_PERSON_KEY)
     ds.add_argument("--notify", action="store_true")
@@ -1093,7 +1258,7 @@ def parser() -> argparse.ArgumentParser:
     ds.add_argument("--json", action="store_true")
 
     tc = sub.add_parser("task-check")
-    tc.add_argument("--date", help="YYYY-MM-DD; по умолчанию сегодня Asia/Yekaterinburg")
+    tc.add_argument("--date", help="YYYY-MM-DD; по умолчанию сегодня в настроенном часовом поясе")
     tc.add_argument("--person", default=DEFAULT_PERSON_KEY)
     tc.add_argument("--dry-run", action="store_true")
     tc.add_argument("--json", action="store_true")
@@ -1125,30 +1290,51 @@ def main() -> int:
         elif args.cmd in {"bank-enable", "bank-disable"}:
             set_bank_active(conn, args.bank, args.cmd == "bank-enable")
             print(json.dumps({"ok": True, "bank": args.bank, "active": args.cmd == "bank-enable"}, ensure_ascii=False))
-        elif args.cmd == "add":
-            period = valid_month(args.month)
+        elif args.cmd == "bank-weekly":
             profile = resolve_profile(conn, args.person)
             bank = resolve_bank(conn, args.bank)
-            upsert_cashback(conn, profile["person_key"], bank["id"], period, {
+            require_alfa_week(bank, week_period(datetime.now(TZ).date()))
+            if args.mode == "on":
+                if bank["id"] not in {row["id"] for row in profile_banks(conn, profile["person_key"])}:
+                    raise ValueError("Банк не активен в этом профиле")
+                conn.execute("INSERT OR IGNORE INTO weekly_banks(person_key,bank_id) VALUES(?,?)",
+                             (profile["person_key"], bank["id"]))
+            else:
+                conn.execute("DELETE FROM weekly_banks WHERE person_key=? AND bank_id=?",
+                             (profile["person_key"], bank["id"]))
+            conn.commit()
+            print(json.dumps({"ok": True, "person": profile["person_key"], "weekly": args.mode == "on"}))
+        elif args.cmd == "add":
+            period = selected_period(args.month, args.week)
+            profile = resolve_profile(conn, args.person)
+            bank = resolve_bank(conn, args.bank)
+            entry = {
                 "category": args.category,
                 "cashback": args.cashback,
                 "limit": args.limit,
                 "conditions": args.conditions,
                 "note": args.note,
-            }, args.source, args.source_ref)
+            }
+            if "-W" in period:
+                add_week_choice(conn, profile["person_key"], bank, period, entry, args.source, args.source_ref)
+            else:
+                upsert_cashback(conn, profile["person_key"], bank["id"], period, entry, args.source, args.source_ref)
             conn.commit()
             print(json.dumps({"ok": True, "person": profile["person_key"], "bank": bank["name"], "period": period, "category": args.category}, ensure_ascii=False))
         elif args.cmd == "replace-json":
-            period = valid_month(args.month)
+            period = selected_period(args.month, args.week)
             profile = resolve_profile(conn, args.person)
             text = args.json if args.json is not None else Path(args.file).read_text(encoding="utf-8")
             entries = extract_json_array(text)
-            count = replace_month(conn, profile["person_key"], args.bank, period, entries, args.source, args.source_ref)
+            replace = replace_week if "-W" in period else replace_month
+            count = replace(conn, profile["person_key"], args.bank, period, entries, args.source, args.source_ref)
             print(json.dumps({"ok": True, "person": profile["person_key"], "bank": args.bank, "period": period, "count": count}, ensure_ascii=False))
-        elif args.cmd == "clear-month":
-            period = valid_month(args.month)
+        elif args.cmd in {"clear-month", "clear-week"}:
+            period = selected_period(None, args.week) if args.cmd == "clear-week" else valid_month(args.month)
             profile = resolve_profile(conn, args.person)
             bank = resolve_bank(conn, args.bank)
+            if args.cmd == "clear-week":
+                require_alfa_week(bank, period)
             cur = conn.execute(
                 "DELETE FROM cashbacks WHERE person_key=? AND bank_id=? AND period=?",
                 (profile["person_key"], bank["id"], period),
@@ -1164,24 +1350,27 @@ def main() -> int:
             conn.commit()
             print(json.dumps({"ok": True, "person": profile["person_key"], "bank": bank["name"], "period": period, "complete": args.cmd == "mark-complete"}, ensure_ascii=False))
         elif args.cmd == "list":
-            period = valid_month(args.month)
+            period = selected_period(args.month, args.week)
             profile = resolve_profile(conn, args.person)
             if args.json:
                 print(json.dumps(summary_json(conn, profile["person_key"], period), ensure_ascii=False, indent=2))
             else:
                 print(format_summary(conn, profile["person_key"], period, args.bank))
         elif args.cmd == "missing":
-            period = valid_month(args.month)
+            period = selected_period(args.month, args.week)
             profile = resolve_profile(conn, args.person)
             missing = []
-            for bank in profile_banks(conn, profile["person_key"]):
-                if not month_is_complete(conn, profile["person_key"], bank["id"], period):
-                    missing.append(bank["name"])
+            if "-W" in period:
+                missing = weekly_missing(conn, profile["person_key"], period)
+            else:
+                for bank in profile_banks(conn, profile["person_key"]):
+                    if not month_is_complete(conn, profile["person_key"], bank["id"], period):
+                        missing.append(bank["name"])
             print(json.dumps({"person": {"key": profile["person_key"], "name": profile["name"]}, "period": period, "missing": missing, "complete": not missing}, ensure_ascii=False, indent=2))
         elif args.cmd == "daily-sync":
             on_date = date.fromisoformat(args.date) if args.date else datetime.now(TZ).date()
             result = daily_sync(conn, on_date, args.month, person=args.person, notify=args.notify, dry_run=args.dry_run)
-            if args.json or result["created_tasks"] or result["completed_tasks"] or result["notified"]:
+            if args.json or result["created_tasks"] or result["completed_tasks"] or result["notified"] or result["weekly_notified"]:
                 print(json.dumps(result, ensure_ascii=False))
         elif args.cmd == "task-check":
             on_date = date.fromisoformat(args.date) if args.date else datetime.now(TZ).date()
@@ -1191,7 +1380,7 @@ def main() -> int:
 
         refresh_web_commands = {
             "init", "bank-add", "bank-reward-type", "bank-enable", "bank-disable", "add", "replace-json",
-            "clear-month", "mark-complete", "mark-incomplete", "daily-sync",
+            "clear-month", "clear-week", "mark-complete", "mark-incomplete", "daily-sync",
         }
         if (
             db_path.resolve() == DEFAULT_DB.resolve()

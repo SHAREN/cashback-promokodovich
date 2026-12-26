@@ -3,7 +3,8 @@
 The public source includes the current multi-profile editor, PWA shell, and Hermes CLI.
 All deployment-specific values belong in a private environment, not this repository.
 
-Set these on the CLI and editor service **before** pointing either at an existing database:
+Set these on the CLI and editor service **before** pointing either at an existing database.
+A shared private `runtime-config.json` in the state directory `~/.hermes/cashback-promokodovich/` can contain the same keys as string-valued JSON entries. This lets the existing scheduled CLI and editor use identical settings without changing the scheduler. Set owner-only permissions (0600 on Linux); never commit it. Environment variables override the file. Set `CASHBACK_CONFIG_FILE` to an explicit file path when necessary; an explicitly missing file fails closed. For `CASHBACK_PROFILES_JSON`, the value inside the file is a JSON-encoded string.
 
 - `CASHBACK_HERMES_HOME`: private state directory.
 - `CASHBACK_DEFAULT_PROFILE`: unchanged existing default profile key.

@@ -64,6 +64,7 @@
   let activeProfile = localStorage.getItem(PROFILE_KEY) || "primary";
   let lastData = null;
   let lastSource = "cache";
+  let renderedCalendarDate = null;
   let editing = false;
   const editActions = document.getElementById("editActions");
   const editToggle = document.getElementById("toggleEdit");
@@ -126,8 +127,23 @@
     return `<span class="bank-logo bank-logo-fallback" style="--bank:${meta.color}">${escapeHtml((bank.name || "?").slice(0, 2).toUpperCase())}</span>`;
   }
 
+  function calendarDate(timeZone) {
+    try { return new Intl.DateTimeFormat("sv-SE", { timeZone: timeZone || "UTC" }).format(new Date()); }
+    catch (_) { return new Date().toISOString().slice(0, 10); }
+  }
+
+  function weeklyHtml(bank, timeZone) {
+    if (bank.slug !== "alfa") return "";
+    const today = calendarDate(timeZone);
+    const weekly = Array.isArray(bank.weekly_entries) ? bank.weekly_entries : [];
+    const active = weekly.filter(entry => entry.week_start <= today && today <= entry.week_end);
+    const past = weekly.filter(entry => entry.week_end < today);
+    return (active.length ? '<div class="entries" aria-label="Недельный кэшбэк">' + active.map(entryHtml).join("") + '</div>' : "")
+         + (past.length ? '<details class="weekly-history"><summary>История недельных категорий</summary><div class="entries">' + past.map(entryHtml).join("") + '</div></details>' : "");
+  }
+
   function entryHtml(entry) {
-    const bits = [entry.limit_text, entry.conditions, entry.note].filter(Boolean);
+    const bits = [entry.week ? "Недельная категория Альфы · к обычному кэшбэку" : "", entry.week_label, entry.limit_text, entry.conditions, entry.note].filter(Boolean);
     return `<div class="entry">
       ${categoryIcon(entry.category)}
       <div class="rate">${escapeHtml(entry.cashback || "—")}</div>
@@ -160,6 +176,7 @@
   function render(data, source) {
     lastData = data;
     lastSource = source;
+    renderedCalendarDate = calendarDate(data.calendar_timezone);
     els.empty.classList.add("hidden");
     els.banks.classList.remove("hidden");
     els.period.textContent = data.period_label || data.period || "Текущий месяц";
@@ -201,6 +218,7 @@
           </div>` : ""}
         </div>
         ${entries.length ? `<div class="entries">${entries.map(entryHtml).join("")}</div>` : '<div class="unfilled">Кэшбэки на этот месяц ещё не внесены</div>'}
+        ${weeklyHtml(bank, data.calendar_timezone)}
       </article>`;
     };
 
@@ -304,9 +322,21 @@
     const cached = readCachedData();
     if (cached) render(cached, "cache");
   });
+  function refreshWeeklyDateIfNeeded() {
+    if (lastData && !els.banks.classList.contains("hidden") && calendarDate(lastData.calendar_timezone) !== renderedCalendarDate) {
+      render(lastData, lastSource);
+    }
+  }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && navigator.onLine) refreshFromNetwork();
+    if (document.visibilityState !== "visible") return;
+    refreshWeeklyDateIfNeeded();
+    if (navigator.onLine) refreshFromNetwork();
   });
+  window.addEventListener("pageshow", refreshWeeklyDateIfNeeded);
+  window.addEventListener("focus", refreshWeeklyDateIfNeeded);
+  // A foreground app can span midnight too. Repaint only when the calendar day
+  // changes, including while offline; do not make a network request on this timer.
+  setInterval(refreshWeeklyDateIfNeeded, 30000);
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js", { updateViaCache:"none" }).catch(() => {}));
   }

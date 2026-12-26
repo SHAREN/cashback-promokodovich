@@ -21,3 +21,5 @@ __pycache__/
 # Local editor authentication and profile configuration
 web_edit_auth.json
 cashback-profiles.json
+
+runtime-config.json
