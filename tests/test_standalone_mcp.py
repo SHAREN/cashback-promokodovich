@@ -325,3 +325,54 @@ class MCPIntegration(unittest.IsolatedAsyncioTestCase):
             )
         self.assertTrue((self.root / "data.json").exists())
         self.assertGreaterEqual(len(self.writes), 4)
+
+    async def test_preview_has_only_six_read_tools_on_old_database(self):
+        self.proc.terminate()
+        self.proc.wait(timeout=10)
+        with closing(sqlite3.connect(self.db)) as con, con:
+            con.execute("DROP TABLE offer_drafts")
+            con.execute("DROP TABLE selection_calendar")
+            con.execute("DROP TABLE weekly_banks")
+        self.config.update(
+            read_only=True,
+            catalog_db_path=str(self.db),
+            only_profile="primary",
+            subject_profiles={"A": "primary"},
+            client_scopes={"one": [READ]},
+        )
+        (self.root / "mcp-private.json").write_text(json.dumps(self.config))
+        self.proc = subprocess.Popen(
+            self.cmd,
+            cwd=ROOT,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for _ in range(100):
+            try:
+                r = await self.http.get(
+                    "/.well-known/oauth-protected-resource/stage-test/mcp"
+                )
+                if r.status_code == 200:
+                    break
+            except httpx.ConnectError:
+                pass
+            if self.proc.poll() is not None:
+                self.fail("Preview startup failed")
+            await asyncio.sleep(0.05)
+        else:
+            self.fail("Preview did not become ready")
+        self.assertEqual(r.json()["scopes_supported"], [READ])
+        async with self.session(self.token()) as (s, _):
+            self.assertEqual(len((await s.list_tools()).tools), 6)
+            data = await self.call(
+                s, "get_categories", {"bank": "alfa", "period": "2030-01"}
+            )
+            self.assertFalse(data["weekly_supported"])
+            self.assertFalse(data["offers_supported"])
+            await self.call(s, "confirm_categories", {}, error=True)
+        r = await self.http.post(
+            "/stage-test/mcp",
+            headers={"Authorization": "Bearer " + self.token(sub="B")},
+        )
+        self.assertEqual(r.status_code, 401)

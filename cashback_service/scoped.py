@@ -61,16 +61,36 @@ def migrate(path):
 
 
 class Store:
-    def __init__(self, db, web):
+    def __init__(self, db, web, *, read_only=False, only_profile=None):
         self.db, self.web = Path(db).resolve(), Path(web)
+        self.read_only = read_only
+        self.only_profile = only_profile
+        if read_only and not only_profile:
+            raise ValueError("Read-only preview requires exactly one fixed profile")
+
+    @staticmethod
+    def has_table(con, name):
+        return (
+            con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+            ).fetchone()
+            is not None
+        )
 
     @contextmanager
     def tx(self, person, write=False):
+        if self.only_profile is not None and person != self.only_profile:
+            raise ValueError("Profile not available")
+        if write and self.read_only:
+            raise ValueError("Catalog is read only")
         mode = "rw" if write else "ro"
         con = sqlite3.connect(self.db.as_uri() + "?mode=" + mode, uri=True, timeout=5)
         con.row_factory = sqlite3.Row
         try:
             con.execute("PRAGMA foreign_keys=ON")
+            con.execute("PRAGMA trusted_schema=OFF")
+            if not write:
+                con.execute("PRAGMA query_only=ON")
             con.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             if not con.execute(
                 "SELECT 1 FROM profiles WHERE person_key=? AND active=1", (person,)
@@ -109,6 +129,11 @@ class Store:
 
     def calendar(self, person):
         with self.tx(person) as con:
+            if not self.has_table(con, "selection_calendar"):
+                return [
+                    {"bank": b["slug"], "rule": None, "available": False}
+                    for b in catalog.profile_banks(con, person)
+                ]
             rows = con.execute(
                 """SELECT b.slug AS bank,c.rule FROM profile_banks p JOIN banks b ON b.id=p.bank_id
                               LEFT JOIN selection_calendar c ON c.bank_id=b.id
@@ -121,18 +146,24 @@ class Store:
         with self.tx(person) as con:
             b = self.bank(con, person, bank)
             params = (person, b["id"])
-            rows = con.execute(
-                """SELECT period FROM cashbacks WHERE person_key=? AND bank_id=?
-                                UNION SELECT period FROM offer_drafts WHERE person_key=? AND bank_id=?
-                                UNION SELECT period FROM bank_month_status WHERE person_key=? AND bank_id=?
-                                ORDER BY period DESC""",
-                params * 3,
+            tables = ["cashbacks", "bank_month_status"]
+            if self.has_table(con, "offer_drafts"):
+                tables.append("offer_drafts")
+            sql = " UNION ".join(
+                f"SELECT period FROM {table} WHERE person_key=? AND bank_id=?"
+                for table in tables
             )
+            rows = con.execute(sql + " ORDER BY period DESC", params * len(tables))
             return [r[0] for r in rows]
 
     def snapshot(self, con, person, bank, period):
         b = self.bank(con, person, bank)
+        weekly_available = self.has_table(con, "weekly_banks")
         if "-W" in period:
+            if not weekly_available:
+                raise ValueError(
+                    "Weekly feature is not deployed in the underlying catalog"
+                )
             catalog.require_alfa_week(b, period)
         elif not period or catalog.valid_month(period) != period:
             raise ValueError("Explicit YYYY-MM or YYYY-Www required")
@@ -145,9 +176,12 @@ class Store:
             key,
         )
         chosen = [dict(r) for r in rows]
-        draft = con.execute(
-            "SELECT entries_json FROM offer_drafts" + args, key
-        ).fetchone()
+        drafts_available = self.has_table(con, "offer_drafts")
+        draft = (
+            con.execute("SELECT entries_json FROM offer_drafts" + args, key).fetchone()
+            if drafts_available
+            else None
+        )
         confirmed = catalog.month_is_complete(con, *key)
         result = {
             "bank": bank,
@@ -155,6 +189,8 @@ class Store:
             "selected": chosen if confirmed else [],
             "unconfirmed_entries": [] if confirmed else chosen,
             "available": json.loads(draft[0]) if draft else [],
+            "offers_supported": drafts_available,
+            "weekly_supported": weekly_available,
             "confirmed": confirmed,
         }
         result["revision"] = hashlib.sha256(

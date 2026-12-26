@@ -69,6 +69,13 @@ def build(settings, store):
     from .validation import normal_entries
 
     verifier = Verifier(settings)
+    if store.read_only and (
+        set(verifier.people.values()) != {store.only_profile}
+        or any(WRITE in v for v in verifier.clients.values())
+    ):
+        raise ValueError(
+            "Read-only service must be restricted to one profile and read-only clients"
+        )
     auth = AuthSettings(
         issuer_url=verifier.issuer,
         resource_server_url=verifier.resource,
@@ -201,6 +208,9 @@ def build(settings, store):
         """Replace just this period's selected categories. Requires write scope, current revision and interactive approval."""
         return await change(ctx, bank, period, revision, entries, False)
 
+    if store.read_only:
+        svc.remove_tool("save_offer_draft")
+        svc.remove_tool("confirm_categories")
     app = svc.streamable_http_app()
     path = "/.well-known/oauth-protected-resource" + remote.path
     # Issuer identifiers must match AS discovery exactly, including a possible trailing slash.
@@ -219,7 +229,7 @@ def build(settings, store):
                 "resource": verifier.resource,
                 "authorization_servers": [verifier.issuer],
                 "resource_name": "Cashback",
-                "scopes_supported": [READ, WRITE],
+                "scopes_supported": [READ] if store.read_only else [READ, WRITE],
                 "bearer_methods_supported": ["header"],
             },
             headers=headers,
@@ -252,6 +262,26 @@ def main():
     from . import catalog
     from .scoped import Store, migrate
 
+    if os.name == "posix" and args.config.stat().st_mode & 0o077:
+        p.error("Private configuration must be owner-only")
+    settings = json.loads(args.config.read_text("utf-8"))
+    read_only = settings.get("read_only", False)
+    if read_only is not False and read_only is not True:
+        p.error("read_only must be boolean")
+    explicit_db = settings.get("catalog_db_path")
+    if explicit_db and not read_only:
+        p.error("An explicit database override is accepted only for read-only mode")
+    if read_only:
+        if args.migrate or args.calendar:
+            p.error("Read-only mode cannot migrate or import calendar rules")
+        if (
+            not explicit_db
+            or not Path(explicit_db).is_absolute()
+            or not Path(explicit_db).is_file()
+        ):
+            p.error(
+                "Read-only mode requires an existing explicit catalog database path"
+            )
     if args.migrate:
         migrate(catalog.DEFAULT_DB)
         return
@@ -281,11 +311,14 @@ def main():
                     (b[0], rule),
                 )
         return
-    if os.name == "posix" and args.config.stat().st_mode & 0o077:
-        p.error("Private configuration must be owner-only")
-    settings = json.loads(args.config.read_text("utf-8"))
     settings["jwks_file"] = str(args.config.parent / settings["jwks_file"])
-    app = build(settings, Store(catalog.DEFAULT_DB, catalog.WEB_DATA_PATH))
+    store = Store(
+        Path(explicit_db) if read_only else catalog.DEFAULT_DB,
+        catalog.WEB_DATA_PATH,
+        read_only=read_only,
+        only_profile=settings.get("only_profile") if read_only else None,
+    )
+    app = build(settings, store)
     uvicorn.run(
         app,
         host="127.0.0.1",
