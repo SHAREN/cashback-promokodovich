@@ -113,7 +113,7 @@ class WeeklyCompatTests(unittest.TestCase):
         week=catalog.week_period(today)
         self.save(self.default,week,"7%")
         self.save(self.other,week,"9%")
-        with patch.object(api,"AUTH_PATH",self.home/"auth.json"),patch.object(catalog,"DEFAULT_DB",self.db),patch.object(catalog,"publish_web",return_value=self.home/"fixture.json"):
+        with patch.object(api,"AUTH_PATH",self.home/"auth.json"),patch.object(api.catalog,"DEFAULT_DB",self.db),patch.object(api.catalog,"publish_web",return_value=self.home/"fixture.json"):
             api._failures.clear()
             codes=api.create_auth_file()
             client=api.app.test_client()
