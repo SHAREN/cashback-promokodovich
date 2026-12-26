@@ -59,11 +59,12 @@ def send_otp_telegram(person: str, code: str) -> None:
         sys.path.insert(0, helper_root)
     from people_reminders import resolve_person, send_telegram
 
-    labels = {key: name for key, name, _ in catalog.SEED_PROFILES}
+    labels = {key: (name, hermes_key) for key, name, hermes_key in catalog.SEED_PROFILES}
     if person not in labels:
         raise ValueError("Профиль не найден")
-    resolved, recipient = resolve_person(labels[person])
-    if resolved != person:
+    name, expected_hermes_key = labels[person]
+    resolved, recipient = resolve_person(name)
+    if resolved != expected_hermes_key:
         raise RuntimeError("Telegram-получатель не соответствует профилю")
     target = recipient.get("telegram_target")
     if not target or not str(target).startswith("telegram:"):
@@ -242,7 +243,7 @@ def session_state():
 def request_telegram_code():
     data = json_body()
     person = data.get("person")
-    if person not in {key for key, _, _ in catalog.SEED_PROFILES}:
+    if not isinstance(person, str) or person not in {key for key, _, _ in catalog.SEED_PROFILES}:
         raise ValueError("Выберите профиль")
     client = request.headers.get("X-Real-IP") or request.remote_addr or "unknown"
     now = time.monotonic()

@@ -154,6 +154,22 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(self.post("logout", {}).status_code, 200)
         self.assertEqual(self.post("login", {"person":"primary", "code":sent[0][1]}).status_code, 401)
 
+    def test_otp_rejects_malformed_profile_type(self):
+        for person in ([], {}, 42, None):
+            self.assertEqual(self.post("request-code", {"person": person}).status_code, 400)
+
+    def test_otp_uses_configured_hermes_key_and_rejects_wrong_recipient(self):
+        helper = types.ModuleType("people_reminders")
+        helper.resolve_person = lambda name: ("recipient_a", {"telegram_target": "telegram:fixture-a"})
+        calls = []
+        helper.send_telegram = lambda target, message: calls.append(target)
+        with patch.object(api.catalog, "SEED_PROFILES", [["primary", "Profile 1", "recipient_a"]]), patch.dict(sys.modules, {"people_reminders": helper}):
+            api.send_otp_telegram("primary", "12345678")
+            helper.resolve_person = lambda name: ("wrong", {"telegram_target": "telegram:fixture-b"})
+            with self.assertRaises(RuntimeError):
+                api.send_otp_telegram("primary", "12345678")
+        self.assertEqual(calls, ["telegram:fixture-a"])
+
     def test_telegram_otp_expiration_and_delivery_failure(self):
         with patch.object(api, "send_otp_telegram", side_effect=RuntimeError("secret")):
             response = self.post("request-code", {"person":"secondary"})

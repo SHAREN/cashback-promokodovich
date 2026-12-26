@@ -15,7 +15,7 @@ Set these on the CLI and editor service **before** pointing either at an existin
 - `CASHBACK_AUTH_FILE`: private editor credential file; never publish it.
 - `CASHBACK_API_PORT`: loopback editor port.
 
-The external Telegram transport is expected to provide `people_reminders.resolve_person(display_name)` returning (profile key, recipient object) and `send_telegram(target, message)`. The editor checks the resolved key and target before delivery. No recipient address is in the public source.
+The external Telegram transport is expected to provide `people_reminders.resolve_person(display_name)` returning (configured Hermes recipient key, recipient object) and `send_telegram(target, message)`. The editor checks the resolved Hermes recipient key and target before delivery. No recipient address is in the public source.
 
 The editor protects writes using an origin check, a same-site secure session cookie, profile-specific credentials, and single-use expiring Telegram codes. The frontend and snapshot remain readable to authorized deployment users; deployment operators must restrict access to private data at the hosting layer. Cache Storage and localStorage retain offline snapshots; never expose or commit them.
 
