@@ -7,7 +7,7 @@
     const parts = new Intl.DateTimeFormat("en-US", { timeZone:"Asia/Yekaterinburg", year:"numeric",month:"2-digit" }).formatToParts(new Date());
     return `${parts.find(p => p.type === "year").value}-${parts.find(p => p.type === "month").value}`;
   };
-  let selectedMonth = currentMonth();
+  let selectedMonth = currentMonth(), entrySerial = 0;
 
   const BANK_META = {
     vtb: { color: "#1485ff", logo: "./assets/banks/vtb.png" },
@@ -116,7 +116,7 @@
 
   function categoryIcon(name) {
     const key = categoryKey(name);
-    return `<span class="entry-icon" style="--icon:${ICON_COLORS[key] || ICON_COLORS.shopping}">${ICONS[key] || ICONS.shopping}</span>`;
+    return `<span class="entry-icon" aria-hidden="true" style="--icon:${ICON_COLORS[key] || ICON_COLORS.shopping}">${ICONS[key] || ICONS.shopping}</span>`;
   }
 
   function bankLogo(bank) {
@@ -138,21 +138,53 @@
     const weekly = Array.isArray(bank.weekly_entries) ? bank.weekly_entries : [];
     const active = weekly.filter(entry => entry.week_start <= today && today <= entry.week_end);
     const past = weekly.filter(entry => entry.week_end < today);
-    return (active.length ? '<div class="entries" aria-label="Недельный кэшбэк">' + active.map(entryHtml).join("") + '</div>' : "")
-         + (past.length ? '<details class="weekly-history"><summary>История недельных категорий</summary><div class="entries">' + past.map(entryHtml).join("") + '</div></details>' : "");
+    return (active.length ? '<div class="entries" aria-label="Недельный кэшбэк">' + active.map(entry => entryHtml(entry,bank)).join("") + '</div>' : "")
+         + (past.length ? '<details class="weekly-history"><summary>История недельных категорий</summary><div class="entries">' + past.map(entry => entryHtml(entry,bank)).join("") + '</div></details>' : "");
   }
 
-  function entryHtml(entry) {
-    const bits = [entry.week ? "Недельная категория Альфы · к обычному кэшбэку" : "", entry.week_label, entry.limit_text, entry.conditions, entry.note].filter(Boolean);
-    return `<div class="entry">
-      ${categoryIcon(entry.category)}
-      <div class="rate">${escapeHtml(entry.cashback || "—")}</div>
-      <div class="category">
-        <div class="category-name">${escapeHtml(entry.category)}</div>
-        ${bits.length ? `<div class="meta">${escapeHtml(bits.join(" · "))}</div>` : ""}
-      </div>
-    </div>`;
+  function entryUnit(entry,bank) {
+    // The existing public snapshot stores row-specific units in the explicit
+    // "Начисление:" note prefix. It takes precedence over the bank's default.
+    const exact=String(entry.note||"").match(/^Начисление:\s*(баллами|рублями)\./i)?.[1];
+    if(entry.reward_type==="points"||entry.reward_type==="rubles")return entry.reward_type==="points"?"баллами":"рублями";
+    if(exact)return exact.toLowerCase();
+    return bank.reward_type==="points"?"баллами":bank.reward_type==="rubles"?"рублями":"тип не указан";
   }
+  function entryHtml(entry,bank) {
+    const unit=entryUnit(entry,bank);
+    const bits=[
+      ["",entry.week?"Недельная категория Альфы · к обычному кэшбэку":""],
+      ["Период",entry.week_label],["Лимит",entry.limit_text],
+      ["Условия",entry.conditions],["Примечание",entry.note]
+    ].filter(([,v])=>v!==null&&v!==undefined&&String(v).trim());
+    const id="cashback-detail-"+(++entrySerial);
+    const line=`
+      ${categoryIcon(entry.category)}
+      <span class="rate"><strong>${escapeHtml(entry.cashback || "—")}</strong><small>${escapeHtml(unit)}</small></span>
+      <span class="category"><span class="category-name">${escapeHtml(entry.category)}</span>${entry.week?'<small class="entry-week">Недельная категория</small>':''}</span>
+      ${bits.length?'<span class="entry-chevron" aria-hidden="true"></span>':''}`;
+    if(!bits.length)return `<div class="entry"><div class="entry-line entry-static">${line}</div></div>`;
+    return `<div class="entry"><button type="button" class="entry-line entry-trigger" data-entry-toggle aria-expanded="false" aria-controls="${id}" aria-label="${escapeHtml(entry.category+', '+(entry.cashback||'ставка не указана')+', '+unit+', условия')}">${line}</button>
+      <div class="meta entry-details" id="${id}" hidden>${bits.map(([label,value])=>`<p>${label?'<b>'+escapeHtml(label)+': </b>':''}${escapeHtml(value)}</p>`).join("")}</div></div>`;
+  }
+  function setEntryOpen(trigger,open) {
+    trigger.setAttribute("aria-expanded",String(open));
+    const details=document.getElementById(trigger.getAttribute("aria-controls"));
+    if(details)details.hidden=!open;
+  }
+  els.banks.addEventListener("click",event=>{
+    const trigger=event.target.closest("[data-entry-toggle]");
+    if(!trigger||!els.banks.contains(trigger))return;
+    const wasOpen=trigger.getAttribute("aria-expanded")==="true";
+    for(const old of els.banks.querySelectorAll('[data-entry-toggle][aria-expanded="true"]'))setEntryOpen(old,false);
+    if(!wasOpen)setEntryOpen(trigger,true);
+  });
+  els.banks.addEventListener("toggle",event=>{
+    const section=event.target;
+    if(section.matches("details.weekly-history")&&!section.open){
+      for(const old of section.querySelectorAll('[data-entry-toggle][aria-expanded="true"]'))setEntryOpen(old,false);
+    }
+  },true);
 
   function normalizedProfiles(data) {
     if (Array.isArray(data.profiles) && data.profiles.length) return data.profiles;
@@ -174,6 +206,7 @@
   }
 
   function render(data, source) {
+    entrySerial=0;
     lastData = data;
     lastSource = source;
     renderedCalendarDate = calendarDate(data.calendar_timezone);
@@ -217,7 +250,7 @@
             <button type="button" class="bank-delete" data-bank-delete="${escapeHtml(bank.slug)}" aria-label="Удалить банк ${escapeHtml(bank.name)} из профиля"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg></button>
           </div>` : ""}
         </div>
-        ${entries.length ? `<div class="entries">${entries.map(entryHtml).join("")}</div>` : '<div class="unfilled">Кэшбэки на этот месяц ещё не внесены</div>'}
+        ${entries.length ? `<div class="entries">${entries.map(entry => entryHtml(entry,bank)).join("")}</div>` : '<div class="unfilled">Кэшбэки на этот месяц ещё не внесены</div>'}
         ${weeklyHtml(bank, data.calendar_timezone)}
       </article>`;
     };

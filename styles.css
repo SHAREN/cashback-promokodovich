@@ -326,3 +326,28 @@ button{font:inherit}.app-shell{width:min(100%,780px);min-height:100vh;margin:0 a
 #plDiscard button{font-size:12px;min-height:44px;color:var(--pl-text)}
 #plDiscard [data-do=discard]{color:#ffb1b8;border-color:#714247}
 @media(min-width:681px){.pl-edit-shell{max-width:780px;margin:auto}.pl-editor-meta{grid-template-columns:160px minmax(0,1fr)}.pl-edit-fields{padding:16px}.pl-edit-row .pl-edit-summary{min-height:64px}}
+
+/* Main dashboard: a full-width accessible disclosure, with details hidden until requested. */
+.bank .entry{display:block;padding:0}
+.entry-line{display:grid;grid-template-columns:28px 60px minmax(0,1fr) 12px;gap:8px;align-items:center;width:100%;min-height:56px;padding:8px 13px;text-align:left;background:transparent;color:var(--text);border:0}
+.entry-trigger{cursor:pointer}
+.entry-trigger:focus-visible{outline:2px solid #d1baff;outline-offset:-3px;border-radius:4px}
+.entry-trigger[aria-expanded=true]{background:rgba(255,255,255,.025)}
+.entry-line .rate{display:grid;gap:2px;align-content:center;line-height:1.15;font-variant-numeric:tabular-nums}
+.entry-line .rate strong{font-size:17px;font-weight:800;letter-spacing:-.03em;overflow-wrap:anywhere}
+.entry-line .rate small{font-size:10px;font-weight:550;color:var(--muted);line-height:1.2}
+.entry-line .category-name{display:block;font-size:15px;font-weight:730;overflow-wrap:anywhere}
+.entry-week{display:block;color:#d1baff;font-size:11px;font-weight:650;margin-top:3px;line-height:1.3}
+.entry-chevron{display:block;width:8px;height:8px;margin:0 auto 4px;transform:rotate(45deg);border:solid var(--muted);border-width:0 1.5px 1.5px 0}
+.entry-trigger[aria-expanded=true] .entry-chevron{transform:rotate(225deg);margin:4px auto 0}
+.entry-details[hidden]{display:none}
+.entry-details{margin:0;padding:2px 15px 12px 49px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap;color:var(--muted)}
+.entry-details p{margin:4px 0 7px}
+.entry-details p:last-child{margin-bottom:0}
+.entry-details b{font-weight:700;color:#d8d1e4}
+@media(max-width:365px){.entry-line{padding:8px 10px;gap:6px;grid-template-columns:26px 56px minmax(0,1fr) 10px}.entry-line .rate strong{font-size:16px}.entry-line .category-name{font-size:14px}.entry-details{padding-left:42px}}
+.bank .weekly-history>summary{display:flex;align-items:center;gap:8px;padding:8px 13px;min-height:44px;border-top:1px solid var(--line);font-size:13px;font-weight:650;color:var(--muted);list-style:none;cursor:pointer}
+.weekly-history>summary::-webkit-details-marker{display:none}
+.weekly-history>summary::before{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.weekly-history[open]>summary::before{transform:rotate(45deg)}
+.weekly-history>summary:focus-visible{outline:2px solid #d1baff;outline-offset:-3px}
