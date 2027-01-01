@@ -105,7 +105,7 @@ def verify_cache_upgrade(browser,origin):
     page=ctx.new_page()
     page.goto(origin+"/cashback/manifest.json")
     result=page.evaluate("""async () => {
-      const owned=await caches.open("cashback-promokodovich-v22");
+      const owned=await caches.open("cashback-promokodovich-v23");
       const unrelated=await caches.open("different-app-test");
       await unrelated.put("/other",new Response("keep"));
       await owned.put("/cashback/api/month?month=2026-03",new Response("snapshot"));
@@ -114,8 +114,8 @@ def verify_cache_upgrade(browser,origin):
       await navigator.serviceWorker.register("./sw.js",{scope:"./"});
       await navigator.serviceWorker.ready;
       if (!navigator.serviceWorker.controller) await new Promise(resolve=>navigator.serviceWorker.addEventListener("controllerchange",resolve,{once:true}));
-      const dest=await caches.open("cashback-promokodovich-v23");
-      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v22"),
+      const dest=await caches.open("cashback-promokodovich-v24");
+      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v23"),
               await (await dest.match("/cashback/api/month?month=2026-03")).text(),
               await (await dest.match("/cashback/data.json")).text(),!await dest.match("/cashback/api/session")];
     }""")
@@ -175,4 +175,45 @@ def exercise_overlap_examples(browser,origin,cookies):
         if folder:page.screenshot(path=str(Path(folder)/f"ak-bars-limit-{w}.png"))
         dlg.get_by_text("Отмена",exact=True).click()
         expect(dlg.locator("#plSlotForm")).to_have_count(0)
+        ctx.close()
+
+def exercise_review_badges(browser,origin,cookies):
+    bs=populate();by={b["slug"]:b for b in bs}
+    def actual_matches(slug):
+        b=by[slug]
+        b["selected"]=[b["offers"][0]["category"].lower()]
+        b["actual"]=[dict(o) for o in b["offers"] if o["automatic"] or o["category"].lower() in b["selected"]]
+        b["confirmed"]=True
+        return b
+    actual_matches("vtb")
+    actual_matches("alfa")["actual"][0]["cashback"]="17%"
+    actual_matches("sber")["confirmed"]=False
+    actual_matches("ozon")["actual"][0]["reward_type"]=None
+    actual_matches("t-bank")["actual"][0]["limit"]="Другой лимит"
+    actual_matches("ak-bars-bank")["actual"].pop()
+    expected={"vtb":"matched","alfa":"changed","sber":"partial","ozon":"partial","t-bank":"changed","ak-bars-bank":"changed",
+              "avito-koshelek":"none","yandeks-pey":"none","apelsin-pay-alfa-bank":"none","wildberries-bank":"none"}
+    folder=os.environ.get("PLANNER_SCREENSHOTS")
+    for w,h in [(360,740),(390,844),(430,900),(1280,920)]:
+        ctx=browser.new_context(viewport={"width":w,"height":h},is_mobile=w<600,has_touch=w<600,service_workers="block")
+        ctx.add_cookies(cookies);page=ctx.new_page()
+        page.route("**/api/planner?*",lambda r:r.fulfill(json={"banks":bs}))
+        page.goto(origin+"/cashback/");page.locator("#openPlanner").click()
+        dlg=page.locator("#plannerDialog");expect(dlg).to_be_visible()
+        for slug,state in expected.items():
+            tile=dlg.locator("[data-go="+slug+"]")
+            expect(tile).to_have_attribute("data-review-state",state)
+            expect(tile.locator(".pl-review-mark")).to_have_count(0 if state=="none" else 1)
+        expect(dlg.locator(".pl-nav button[data-review-state=matched]")).to_have_count(1)
+        expect(dlg.locator(".pl-review-legend")).to_contain_text("Сверено")
+        expect(dlg.locator(".pl-review-legend")).to_contain_text("Расхождение")
+        expect(dlg.locator(".pl-review-legend")).to_contain_text("Частично")
+        expect(dlg.locator("[data-go=vtb] .pl-nav-count")).to_contain_text("1 / 3")
+        expect(dlg.locator("[data-go=apelsin-pay-alfa-bank] b")).to_have_text("Апельсин")
+        assert dlg.evaluate("d=>d.scrollWidth <= d.clientWidth+1")
+        if folder:page.screenshot(path=str(Path(folder)/f"review-status-{w}.png"))
+        dlg.locator("[data-go=alfa]").click()
+        expect(dlg.locator(".pl-review-status")).to_contain_text("Расхождение")
+        dlg.locator("[data-go=sber]").click()
+        expect(dlg.locator(".pl-review-status")).to_contain_text("Частично")
         ctx.close()
