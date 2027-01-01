@@ -229,6 +229,55 @@
         (detail.length?'<div class="pl-eyebrow">Условия категории</div><ul class="pl-terms">'+detail.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul>':'')+
         peerList(peers)+'</div>':'')+'</div>';
   }
+  // The actual list is supplied by the existing authenticated API. A completed
+  // old review does not certify a subsequently edited draft. No writes or
+  // optimistic state are involved in this badge.
+  const reviewLabels={
+    matched:{icon:"✓",label:"Сверено",info:"План совпадает с подтверждёнными категориями"},
+    changed:{icon:"≠",label:"Расхождение",info:"План отличается от подтверждённого выбора"},
+    partial:{icon:"◐",label:"Частично",info:"Не все фактические данные подтверждены"},
+    none:{icon:"",label:"Не сверено",info:"Выбор в приложении банка ещё не подтверждён"}
+  };
+  function reviewRate(o) {
+    const raw=String(o.cashback??"").trim().replace(",",".");
+    if(!/^\d+(?:\.\d+)?%?$/.test(raw)) return null;
+    return Number(raw.replace("%",""));
+  }
+  function reviewState(b) {
+    const actual=b.actual||[];
+    if(!b.confirmed) return actual.length?"partial":"none";
+    const planned=b.offers.filter(o=>o.automatic||b.selected.includes(key(o.category)));
+    const byName=new Map(actual.map(o=>[key(o.category),o]));
+    if(planned.length!==actual.length||planned.some(o=>!byName.has(key(o.category)))) return "changed";
+    let incomplete=false;
+    for(const o of planned){
+      const a=byName.get(key(o.category)), planRate=reviewRate(o), actualRate=reviewRate(a);
+      if(planRate!==null&&actualRate!==null&&planRate!==actualRate) return "changed";
+      if(planRate===null||actualRate===null||!["rubles","points"].includes(o.reward_type)||!["rubles","points"].includes(a.reward_type)) incomplete=true;
+      else if(o.reward_type!==a.reward_type) return "changed";
+      const cap=x=>key(x.limit??x.limit_text??"");
+      if(cap(o)!==cap(a)||key(o.conditions??"")!==key(a.conditions??"")) return "changed";
+    }
+    return incomplete?"partial":"matched";
+  }
+  function reviewMark(state) {
+    return state==="none"?"":'<span class="pl-review-mark '+state+'" aria-hidden="true">'+reviewLabels[state].icon+'</span>';
+  }
+  function bankTile(b,active) {
+    const state=reviewState(b), status=reviewLabels[state];
+    return '<button data-go="'+e(b.slug)+'" data-review-state="'+state+'" aria-pressed="'+(b===active)+'" aria-label="'+e(b.name+', выбрано '+pos(b)+', '+status.label)+'"><b>'+e(labelOf(b))+'</b>'+
+      '<span class="pl-nav-count">'+pos(b)+reviewMark(state)+'</span></button>';
+  }
+  function reviewLegend() {
+    const states=new Set(banks.map(reviewState));
+    const present=["matched","changed","partial"].filter(k=>states.has(k));
+    if(!present.length) return "";
+    return '<div class="pl-review-legend" aria-label="Статусы сверки">'+present.map(k=>'<span>'+reviewMark(k)+e(reviewLabels[k].label)+'</span>').join("")+'</div>';
+  }
+  function reviewSummary(b) {
+    const state=reviewState(b), status=reviewLabels[state];
+    return '<span class="pl-review-status '+state+'" title="'+e(status.info)+'">'+reviewMark(state)+e(status.label)+'</span>';
+  }
   function slotCounter(b) {
     const quantity=b.selected.length+' из '+(b.slots===null?'?':b.slots);
     const caption=b.slots===null?"лимит неизвестен":"Изменить лимит";
@@ -253,7 +302,7 @@
     const common=commonTerms(b), acknowledged=b.confirmed?(b.actual.map(a=>a.category).join(", ")||"нет категорий"):"не подтверждено";
     return '<article class="pl-bank" data-bank="'+e(b.slug)+'"><div class="pl-bank-heading"><div><div class="pl-eyebrow">Категории банка</div><h3>'+e(b.name)+'</h3></div>'+
       slotCounter(b)+'</div>'+slotEditor(b)+
-      '<div class="pl-meta"><span>'+count(b.offers.length,"предложение","предложения","предложений")+' · '+(b.pool_complete?'полный список':'список неполный')+'</span></div>'+
+      '<div class="pl-meta"><span>'+count(b.offers.length,"предложение","предложения","предложений")+' · '+(b.pool_complete?'полный список':'список неполный')+'</span>'+reviewSummary(b)+'</div>'+
       modeRow(b)+(common.length?'<details class="pl-common"><summary>Общие условия банка</summary><ul>'+common.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'')+
       '<div class="pl-rows">'+b.offers.map((o,i)=>offerRow(b,o,i,common)).join("")+'</div>'+
       (!b.offers.length?'<p class="pl-empty">Предложений пока нет. Их можно добавить вручную.</p>':'')+
@@ -271,7 +320,7 @@
       '<div class="pl-period"><label>Режим<select id="plMode">'+opts([["month","Месяц · все банки"],["week","Неделя · Альфа"]])+
       '</select></label><label>'+(when()==="week"?'Неделя':'Месяц')+'<input id="plPeriod" type="'+when()+'" value="'+e(period)+'"></label></div></details>'+
       '<span class="pl-progress">В черновике <b>'+draftSize()+'</b></span></div>'+
-      '<div class="pl-layout"><nav class="pl-nav" aria-label="Выбрать банк">'+banks.map(x=>'<button data-go="'+e(x.slug)+'" aria-pressed="'+(x===b)+'" aria-label="'+e(x.name+', выбрано '+pos(x))+'"><b>'+e(labelOf(x))+'</b><span>'+pos(x)+'</span></button>').join("")+'</nav>'+
+      '<div class="pl-layout"><nav class="pl-nav" aria-label="Выбрать банк">'+banks.map(x=>bankTile(x,b)).join("")+reviewLegend()+'</nav>'+
       '<main class="pl-main"><p role="status" class="pl-message'+(notice==="Черновик сохранён"?" pl-sr":"")+'">'+e(notice)+'</p>'+(b?card(b):'<p>Банков пока нет. Добавьте банк в основном редакторе.</p>')+
       '<details class="pl-summary"><summary>Что выбрать в приложениях <span>'+draftSize()+'</span></summary><p>Это черновик. В банках категории нужно выбрать отдельно.</p>'+
       banks.map(x=>'<p><b>'+e(x.name)+'</b>: '+e(names(x).join(", ")||"ничего не отмечено")+'</p>').join("")+'</details></main></div></div>';
