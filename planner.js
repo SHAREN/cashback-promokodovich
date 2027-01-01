@@ -20,7 +20,7 @@
   const shortName = {"vtb":"ВТБ","alfa":"Альфа","sber":"Сбер","ozon":"Ozon","t-bank":"Т-Банк","ak-bars-bank":"Ак Барс","avito-koshelek":"Авито","yandeks-pey":"Яндекс Пэй","apelsin-pay-alfa-bank":"Апельсин","wildberries-bank":"WB"};
   const labelOf = b => shortName[b.slug] || b.name;
   const terms = o => [...new Set([o.limit || o.limit_text,o.conditions,o.note].map(v=>String(v||"").trim()).filter(Boolean))];
-  const commonTerms = b => b.offers.length<2 ? [] : terms(b.offers[0]).filter(t=>b.offers.every(o=>terms(o).includes(t)));
+  const commonTerms = b => b.offers.length<2 ? [] : terms(b.offers[0]).filter(t=>b.offers.every(o=>terms(o).includes(t))&&!b.offers.some(o=>dualRates(b,o)&&t===o.conditions?.trim()));
   const count = (n,one,few,many) => n+" "+(n%10===1 && n%100!==11?one:n%10>=2 && n%10<=4 && !(n%100>=12 && n%100<=14)?few:many);
   // Common bank categories are sometimes bundled with "и", commas or slashes.
   // Interpret a bundle only when *every* component is a known general category.
@@ -118,17 +118,12 @@
     const modes=new Set(offers.map(([o,r])=>offerMode(o,r)));
     return offers.length ? {mode:modes.size===1?[...modes][0]:null}:null;
   }
-  function modeHint(bank,o) {
-    const dual=dualRates(bank,o);
-    const mode=dual&&offerMode(o,dual);
-    return mode ? "В плане "+modeName[mode] : "Режим не выбран";
-  }
-  function orderedRates(dual,mode) {
-    return [...dual].sort((a,b)=>Number(b.mode===mode)-Number(a.mode===mode));
+  function displayedRates(dual,mode) {
+    return mode?dual.filter(r=>r.mode===mode):dual;
   }
   function compactRate(o,bank,allowDual=true) {
     const dual=allowDual&&dualRates(bank,o);
-    if(dual) return orderedRates(dual,offerMode(o,dual)).map(r=>r.rate+" "+r.mini).join(" / ");
+    if(dual) return displayedRates(dual,offerMode(o,dual)).map(r=>r.rate+" "+r.mini).join(" / ");
     const r=reward(o);
     if(!o.cashback) return "ставка не указана";
     return r.rate+" "+({rubles:"₽",points:"балл.",unknown:"тип?"}[o.reward_type]||"тип?");
@@ -137,7 +132,11 @@
     const dual=dualRates(bank,o);
     if(dual) {
       const mode=offerMode(o,dual);
-      return '<span class="pl-amount pl-dual">'+orderedRates(dual,mode).map(r=>'<span'+(mode===r.mode?' class="pl-mode-active"':'')+'><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span>').join("")+'<small class="pl-mode-note">'+e(modeHint(bank,o))+'</small></span>';
+      if(mode) {
+        const r=dual.find(x=>x.mode===mode);
+        return '<span class="pl-amount"><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span>';
+      }
+      return '<span class="pl-amount pl-dual">'+dual.map(r=>'<span><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span>').join("")+'<small class="pl-mode-note">Режим не выбран</small></span>';
     }
     const r=reward(o);
     return '<span class="pl-amount"><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span>';
@@ -170,7 +169,7 @@
     if(!picked.length) return "";
     return '<span class="pl-picked-preview">'+picked.slice(0,2).map(({p,kind,offer})=>
       '<span class="pl-picked-item '+kind+'"><b>'+labels[kind]+':</b> '+e(labelOf(p.bank))+' · <strong>'+e(compactRate(offer,p.bank,kind!=="confirmed"))+'</strong>'+
-        (kind!=="confirmed"&&dualRates(p.bank,offer)?'<small class="pl-match">'+e(modeHint(p.bank,offer))+'</small>':'')+
+        (kind!=="confirmed"&&dualRates(p.bank,offer)&&!offerMode(offer,dualRates(p.bank,offer))?'<small class="pl-match">'+"Режим не выбран"+'</small>':'')+
         (p.match.partial?'<small class="pl-match">Частично: '+e(p.match.parts.join(", "))+'</small>':'')+'</span>'
     ).join("")+(picked.length>2?'<span class="pl-picked-item pl-picked-more">+'+(picked.length-2)+' в сравнении</span>':'')+'</span>';
   }
@@ -197,12 +196,12 @@
       const offer=p.offer, actual=p.actual, bank=p.bank;
       const same=offer&&actual&&reward(actual).rate===reward(offer).rate&&actual.reward_type===offer.reward_type;
       const show=(o,status)=>{const r=reward(o), details=terms(o), dual=status!=="Подтверждено"&&dualRates(bank,o);
-        return '<div><b>'+e(bank.name)+'</b><strong>'+e(dual?compactRate(o,bank):r.rate)+'</strong><span>'+(dual?e(modeHint(bank,o)):e(r.unit))+' · '+status+'</span></div>'+
+        return '<div><b>'+e(bank.name)+'</b><strong>'+e(dual?compactRate(o,bank):r.rate)+'</strong><span>'+(dual?(offerMode(o,dual)?"":"Режим не выбран · "):e(r.unit)+" · ")+status+'</span></div>'+
           (p.match.partial?'<p class="pl-peer-match">'+e(o.category)+' · пересечение: '+e(p.match.parts.join(", "))+'</p>':'')+
           (details.length?'<details><summary>Условия · '+status+'</summary><ul>'+details.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'');
       };
       return '<li>'+ (actual?show(actual,"Подтверждено"):"")+
-        (offer&&(!same||!actual||dualRates(bank,offer)) ? show(offer,p.chosen?"В плане":offer.automatic?"Автоматически":"Доступно"):"")+'</li>';
+        (offer&&(!same||!actual) ? show(offer,p.chosen?"В плане":offer.automatic?"Автоматически":"Доступно"):"")+'</li>';
     }).join("")+'</ul><p class="pl-footnote">Баллы разных программ и рубли могут отличаться по ценности.</p>';
   }
 
@@ -281,7 +280,7 @@
       '<p>Сверьте с банковским приложением. Если банк принял другие категории, отметьте их здесь. Сам черновик не изменится.</p>'+
       (b.slots === null ? '<p>Банк не сообщил лимит мест. Подтверждайте только то, что видно в приложении.</p>':'')+
       (b.offers.some(o=>dualRates(b,o)&&(!o.cashback||o.reward_type==="unknown"))?'<p>У Wildberries несколько способов начисления. Для подтверждения категории укажите фактическую ставку и режим в редакторе предложений.</p>':'')+
-      '<form id="plConfirm">'+b.offers.map((o,i)=>'<label class="pl-check"><input data-actual="'+i+'" type="checkbox" '+(marked.includes(key(o.category))?'checked':'')+'> '+e(o.category)+' · '+(dualRates(b,o)?e(compactRate(o,b))+' ('+e(modeHint(b,o))+')':escRate(o))+'</label>').join("")+
+      '<form id="plConfirm">'+b.offers.map((o,i)=>'<label class="pl-check"><input data-actual="'+i+'" type="checkbox" '+(marked.includes(key(o.category))?'checked':'')+'> '+e(o.category)+' · '+(dualRates(b,o)?e(compactRate(o,b))+(offerMode(o,dualRates(b,o))?'':' (режим не выбран)'):escRate(o))+'</label>').join("")+
       '<label class="pl-check pl-warn"><input id="plManual" type="checkbox" required> Я проверил фактический выбор в приложении банка</label>'+
       '<button type="submit">Подтвердить этот банк</button></form></div>';
   }

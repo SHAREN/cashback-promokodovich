@@ -237,4 +237,3 @@ button{font:inherit}.app-shell{width:min(100%,780px);min-height:100vh;margin:0 a
 .pl-wb-mode button{min-height:44px;font-size:12px;padding:4px 8px;border-color:var(--pl-border);font-weight:650}
 .pl-wb-mode button[aria-pressed=true]{background:#332b40;color:#dfc7ff;border-color:#8973ac}
 .pl-wb-mode small{width:100%;font-size:11px;color:var(--pl-muted)}
-.pl-dual .pl-mode-active strong,.pl-dual .pl-mode-active small{color:#dfc7ff}
