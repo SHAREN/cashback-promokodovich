@@ -105,7 +105,7 @@ def verify_cache_upgrade(browser,origin):
     page=ctx.new_page()
     page.goto(origin+"/cashback/manifest.json")
     result=page.evaluate("""async () => {
-      const owned=await caches.open("cashback-promokodovich-v23");
+      const owned=await caches.open("cashback-promokodovich-v24");
       const unrelated=await caches.open("different-app-test");
       await unrelated.put("/other",new Response("keep"));
       await owned.put("/cashback/api/month?month=2026-03",new Response("snapshot"));
@@ -114,8 +114,8 @@ def verify_cache_upgrade(browser,origin):
       await navigator.serviceWorker.register("./sw.js",{scope:"./"});
       await navigator.serviceWorker.ready;
       if (!navigator.serviceWorker.controller) await new Promise(resolve=>navigator.serviceWorker.addEventListener("controllerchange",resolve,{once:true}));
-      const dest=await caches.open("cashback-promokodovich-v24");
-      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v23"),
+      const dest=await caches.open("cashback-promokodovich-v25");
+      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v24"),
               await (await dest.match("/cashback/api/month?month=2026-03")).text(),
               await (await dest.match("/cashback/data.json")).text(),!await dest.match("/cashback/api/session")];
     }""")
@@ -216,4 +216,47 @@ def exercise_review_badges(browser,origin,cookies):
         expect(dlg.locator(".pl-review-status")).to_contain_text("Расхождение")
         dlg.locator("[data-go=sber]").click()
         expect(dlg.locator(".pl-review-status")).to_contain_text("Частично")
+        ctx.close()
+
+def exercise_editor_layout(browser,origin,cookies):
+    bs=populate();bank=next(b for b in bs if b["slug"]=="ak-bars-bank")
+    bank["offers"][0].update(category="Любые покупки",cashback="1%",conditions="Действует при оплате картой",note="Длинное примечание для проверки поля.\nВторая строка остаётся целиком.")
+    bank["offers"][1].update(category="Электроника и бытовая техника",cashback="3%")
+    folder=os.environ.get("PLANNER_SCREENSHOTS")
+    if folder: Path(folder).mkdir(parents=True,exist_ok=True)
+    for w,h in [(360,740),(390,844),(430,900),(1280,920)]:
+        ctx=browser.new_context(viewport={"width":w,"height":h},is_mobile=w<600,has_touch=w<600,service_workers="block")
+        ctx.add_cookies(cookies);page=ctx.new_page()
+        page.route("**/api/planner?*",lambda r:r.fulfill(json={"banks":bs}))
+        page.goto(origin+"/cashback/");page.locator("#openPlanner").click()
+        dlg=page.locator("#plannerDialog");expect(dlg).to_be_visible()
+        dlg.locator("[data-go=ak-bars-bank]").click()
+        dlg.locator("[data-do=edit]").click()
+        new=dlg.locator(".pl-edit-summary").count()>0
+        if folder:page.screenshot(path=str(Path(folder)/f"editor-{'after' if new else 'before'}-{w}.png"))
+        assert dlg.evaluate("d=>d.scrollWidth <= d.clientWidth+1")
+        if new:
+            expect(dlg.locator(".pl-edit-summary")).to_have_count(9)
+            assert not dlg.locator(".pl-row[open]").count()
+            visible=dlg.locator(".pl-edit-summary").evaluate_all("(a)=>a.filter(x=>{const r=x.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight}).length")
+            assert visible>=4,(w,visible)
+            first=dlg.locator(".pl-row").first
+            first.locator("summary").focus();page.keyboard.press("Enter")
+            expect(first).to_have_attribute("open","")
+            assert "\nВторая строка" in first.locator("textarea[data-f=note]").input_value()
+            if folder:page.screenshot(path=str(Path(folder)/f"editor-expanded-{w}.png"))
+            nextrow=dlg.locator(".pl-row").nth(1);nextrow.locator("summary").click()
+            expect(nextrow).to_have_attribute("open","")
+            expect(first).not_to_have_attribute("open","")
+            expect(dlg.locator("#plEditorDirty")).to_have_text("Нет изменений")
+            nextrow.locator("[data-f=cashback]").fill("9")
+            expect(dlg.locator("#plEditorDirty")).to_have_text("Есть несохранённые изменения")
+            expect(nextrow.locator(".pl-edit-summary")).to_contain_text("9%")
+            page.keyboard.press("Escape")
+            expect(dlg.locator("#plDiscard")).to_be_visible()
+            dlg.get_by_text("Продолжить редактирование",exact=True).click()
+            expect(nextrow.locator("[data-f=cashback]")).to_have_value("9")
+            dlg.locator(".pl-head [data-do=back]").click()
+            dlg.get_by_text("Отменить изменения",exact=True).click()
+            expect(dlg.locator(".pl-bank h3")).to_have_text("Ак Барс Банк")
         ctx.close()
