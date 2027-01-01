@@ -1,4 +1,4 @@
-const CACHE = "cashback-promokodovich-v22";
+const CACHE = "cashback-promokodovich-v23";
 const SHELL = [
   "./",
   "./index.html",

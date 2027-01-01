@@ -237,3 +237,16 @@ button{font:inherit}.app-shell{width:min(100%,780px);min-height:100vh;margin:0 a
 .pl-wb-mode button{min-height:44px;font-size:12px;padding:4px 8px;border-color:var(--pl-border);font-weight:650}
 .pl-wb-mode button[aria-pressed=true]{background:#332b40;color:#dfc7ff;border-color:#8973ac}
 .pl-wb-mode small{width:100%;font-size:11px;color:var(--pl-muted)}
+
+.pl-shell .pl-slot-button{min-width:98px;min-height:44px;text-align:right;padding:5px 7px;border-color:transparent;border-radius:8px;display:grid;justify-items:end;gap:2px;max-width:45%;background:var(--pl-surface)}
+.pl-slot-button b{display:flex;align-items:center;justify-content:flex-end;gap:5px}
+.pl-slot-button svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.pl-slot-button small{font-size:11px;line-height:1.2}
+.pl-slot-button[aria-expanded=true]{border-color:#8973ac}
+.pl-slot-form{margin:8px 0 6px;padding:12px;border:1px solid var(--pl-border);border-radius:11px;background:var(--pl-surface)}
+.pl-slot-form label{font-size:13px}
+.pl-slot-form small{color:var(--pl-muted);font-size:12px;line-height:1.4;opacity:1}
+.pl-slot-error:empty{display:none}
+.pl-slot-error{margin:2px 0;color:#ffb1b8;font-size:13px;line-height:1.4}
+.pl-slot-form .pl-actions{margin-top:0}
+.pl-slot-form button[type=submit]{background:#332b40;color:#dfc7ff;border-color:#8973ac}
