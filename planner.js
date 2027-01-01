@@ -16,53 +16,79 @@
     d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay() || 7));
     return d.getUTCFullYear()+"-W"+String(Math.ceil(((d - Date.UTC(d.getUTCFullYear(),0,1))/86400000+1)/7)).padStart(2,"0");
   }
-  function details(o) {
-    return [o.limit || o.limit_text,o.conditions,o.note].filter(Boolean).map(e).join(" · ");
+  const units = {rubles:"рублями",points:"баллами",unknown:"тип не указан"};
+  const shortName = {"vtb":"ВТБ","alfa":"Альфа","sber":"Сбер","ozon":"Ozon","t-bank":"Т-Банк","ak-bars-bank":"Ак Барс","avito-koshelek":"Авито","yandeks-pey":"Яндекс Пэй","apelsin-pay-alfa-bank":"Апельсин","wildberries-bank":"WB"};
+  const labelOf = b => shortName[b.slug] || b.name;
+  const terms = o => [...new Set([o.limit || o.limit_text,o.conditions,o.note].map(v=>String(v||"").trim()).filter(Boolean))];
+  const commonTerms = b => b.offers.length<2 ? [] : terms(b.offers[0]).filter(t=>b.offers.every(o=>terms(o).includes(t)));
+  const count = (n,one,few,many) => n+" "+(n%10===1 && n%100!==11?one:n%10>=2 && n%10<=4 && !(n%100>=12 && n%100<=14)?few:many);
+  const links = (b,o) => banks.filter(peer=>peer.slug!==b.slug).flatMap(peer=>peer.offers.filter(p=>key(p.category)===key(o.category)).map(p=>[peer,p]));
+  let activeSlug = null, expanded = null;
+  const draftSize = () => banks.reduce((n,b)=>n+b.selected.length,0);
+  const pos = b => b.selected.length+" / "+(b.slots===null?"?":b.slots);
+  function reward(o) {
+    const rate=String(o.cashback??"").trim();
+    if(!rate) return {rate:"—",unit:"Ставка не указана"};
+    const num=rate.match(/\d+(?:[.,]\d+)?/)?.[0];
+    const max=num && terms(o).some(t=>new RegExp("до\\s*"+num.replace(/[.,]/,"[.,]")+"\\s*%","i").test(t));
+    return {rate: (max && !/^до\s/i.test(rate)?"до ":"")+rate.replace(/(\d)\.(\d)/,"$1,$2"), unit:units[o.reward_type]||units.unknown};
   }
-  function alternatives(b,o) {
-    const peers = banks.filter(a => a.slug !== b.slug).flatMap(a => a.offers.filter(p => key(p.category)===key(o.category)).map(p=>[a,p]));
-    if (!peers.length) return "";
-    const n = o => Number(String(o.cashback).replace(",",".").replace("%",""));
-    return '<div class="pl-alt">Ещё у '+peers.map(([a,p])=>{
-      const same = o.reward_type === p.reward_type && p.reward_type !== "unknown";
-      const higher = same && o.cashback && p.cashback && n(p)>n(o);
-      const picked = a.selected.includes(key(p.category)) || p.automatic;
-      return '<span>'+e(a.name)+': '+escRate(p)+(higher?' · выше ставка':'')+(!same?' · другая единица, сравните отдельно':'')+
-        (same && p.reward_type==="points"?" · разные бонусные программы":"")+(picked?' · уже в плане':'')+(details(p)?' ('+details(p)+')':'')+'</span>';
-    }).join("; ")+'. Дубль можно оставить.</div>';
+  function periodTitle() {
+    if(when()==="week") return "Неделя "+Number(period.split("W")[1])+" · "+period.slice(0,4);
+    const title=new Intl.DateTimeFormat("ru",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(period+"-01T12:00:00Z")).replace(/\s*г\.$/,"");
+    return title[0].toLocaleUpperCase("ru")+title.slice(1);
   }
-  function offerRow(b,o,i) {
-    const marked = o.automatic || b.selected.includes(key(o.category));
-    const full = b.slots !== null && b.selected.length >= b.slots;
-    return '<div class="pl-offer"><label><input type="checkbox" data-pick="'+i+'" '+(marked?'checked ':'')+
-      (o.automatic || full&&!marked?'disabled ':'')+'><span><b>'+e(o.category)+'</b> · '+escRate(o)+
-      (o.automatic?' · автоматически, без слота':'')+'</span></label>'+
-      (details(o)?'<small>'+details(o)+'</small>':'')+alternatives(b,o)+'</div>';
+  function peerList(peers) {
+    if(!peers.length) return "";
+    return '<div class="pl-eyebrow">В других банках</div><ul class="pl-peers">'+peers.map(([b,o])=>{
+      const r=reward(o), details=terms(o), picked=b.selected.includes(key(o.category))||o.automatic;
+      return '<li><div><b>'+e(b.name)+'</b><strong>'+e(r.rate)+'</strong><span>'+e(r.unit)+(picked?' · уже в плане':'')+'</span></div>'+
+        (details.length?'<details><summary>Условия</summary><ul>'+details.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'')+'</li>';
+    }).join("")+'</ul><p class="pl-footnote">Баллы разных программ и рубли могут отличаться по ценности.</p>';
+  }
+  function offerRow(b,o,i,common) {
+    const marked=o.automatic||b.selected.includes(key(o.category)), full=b.slots!==null&&b.selected.length>=b.slots;
+    const peers=links(b,o), detail=terms(o).filter(t=>!common.includes(t)), open=expanded===i, r=reward(o);
+    const more=peers.length ? count(peers.length,"банк","банка","банков") : "";
+    const caption=peers.length ? "Ещё "+more : "Условия";
+    return '<div class="pl-offer'+(marked?' is-picked':'')+'"><div class="pl-offer-line"><label class="pl-pick">'+
+      '<input data-pick="'+i+'" type="checkbox" '+(marked?'checked ':'')+(o.automatic||full&&!marked?'disabled ':'')+'>'+
+      '<span class="pl-category">'+e(o.category)+(o.automatic?'<small>Автоматически · без места</small>':'')+'</span>'+
+      '<span class="pl-amount"><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span></label>'+
+      (peers.length||detail.length?'<button type="button" class="pl-disclose" data-details="'+i+'" aria-expanded="'+open+'" aria-controls="pl-extra-'+i+'" aria-label="'+e(caption+' · '+o.category)+'"><span>'+e(caption)+'</span><i aria-hidden="true"></i></button>':'')+'</div>'+
+      (peers.length||detail.length?'<div class="pl-detail-body" id="pl-extra-'+i+'"'+(open?'':' hidden')+'>'+
+        (detail.length?'<div class="pl-eyebrow">Условия категории</div><ul class="pl-terms">'+detail.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul>':'')+
+        peerList(peers)+'</div>':'')+'</div>';
   }
   function card(b) {
-    const acknowledged = b.confirmed ? (b.actual.map(a=>a.category).join(", ") || "нет категорий") : "не подтверждено";
-    return '<article class="pl-bank" data-bank="'+e(b.slug)+'"><div class="pl-bank-title"><h3>'+e(b.name)+'</h3>'+
-      '<span>'+b.selected.length+' из '+(b.slots === null ? '? · лимит неизвестен' : b.slots)+'</span></div>'+
-      '<p class="pl-state">'+(b.pool_complete?'Полный список':'Список неполный')+' · '+b.offers.length+' предложений</p>'+
-      b.offers.map((o,i)=>offerRow(b,o,i)).join("")+
-      '<div class="pl-actions"><button type="button" data-do="edit">Изменить предложения и места</button>'+
-      '<button type="button" data-do="review" '+(!b.offers.length?'disabled':'')+'>Сверить с банком</button></div>'+
-      '<div class="pl-actual">Фактически в банке: '+e(acknowledged)+'</div></article>';
+    const common=commonTerms(b), acknowledged=b.confirmed?(b.actual.map(a=>a.category).join(", ")||"нет категорий"):"не подтверждено";
+    return '<article class="pl-bank" data-bank="'+e(b.slug)+'"><div class="pl-bank-heading"><div><div class="pl-eyebrow">Категории банка</div><h3>'+e(b.name)+'</h3></div>'+
+      '<div class="pl-slot"><b>'+b.selected.length+' из '+(b.slots===null?'?':b.slots)+'</b><small>'+(b.slots===null?'лимит неизвестен':'выбрано')+'</small></div></div>'+
+      '<div class="pl-meta"><span>'+count(b.offers.length,"предложение","предложения","предложений")+' · '+(b.pool_complete?'полный список':'список неполный')+'</span></div>'+
+      (common.length?'<details class="pl-common"><summary>Общие условия банка</summary><ul>'+common.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'')+
+      '<div class="pl-rows">'+b.offers.map((o,i)=>offerRow(b,o,i,common)).join("")+'</div>'+
+      (!b.offers.length?'<p class="pl-empty">Предложений пока нет. Их можно добавить вручную.</p>':'')+
+      '<footer class="pl-bank-footer"><div class="pl-actual"><small>В приложении банка</small><span>'+e(acknowledged)+'</span></div>'+
+      '<div class="pl-actions"><button type="button" data-do="review" '+(!b.offers.length?'disabled':'')+'>Сверить с банком</button>'+
+      '<button type="button" data-do="edit">Изменить предложения и места</button></div></footer></article>';
   }
   function render() {
-    editing = confirming = null;
-    const week = when()==="week";
-    box.innerHTML = '<div class="pl-shell"><header class="pl-head"><div><small>ПРОМОКОДОВИЧ</small><h2>План выбора</h2></div>'+
-      '<button data-do="close" aria-label="Закрыть">✕</button></header>'+
-      '<p>Отметьте категории для переноса в приложения. Это черновик: реальный выбор подтвердите отдельно по каждому банку.</p>'+
-      '<div class="pl-period"><label>Период<select id="plMode">'+opts([["month","Месяц · все банки"],["week","Неделя · Альфа"]])+
-      '</select></label><label>'+(week?'Неделя':'Месяц')+'<input id="plPeriod" type="'+when()+'" value="'+e(period)+'"></label></div>'+
-      '<p role="status" class="pl-message">'+e(notice)+'</p><div class="pl-banks">'+banks.map(card).join("")+'</div>'+
-      (!banks.length?'<p>Для профиля нет настроенных банков на этот период. Добавьте банк в основном редакторе.</p>':'')+
-      '<section class="pl-summary"><h3>Что выбрать в приложениях</h3>'+banks.map(b=>'<p><b>'+e(b.name)+'</b>: '+e(names(b).join(", ")||"ничего не отмечено")+'</p>').join("")+
-      '</section></div>';
-    box.querySelector("#plMode").value = when();
+    editing=confirming=null;
+    const b=banks.find(x=>x.slug===activeSlug)||banks.find(x=>x.offers.length)||banks[0];
+    activeSlug=b?.slug??null;
+    box.innerHTML='<div class="pl-shell pl-work"><header class="pl-head"><div><div class="pl-eyebrow">Промокодович</div><h2>План выбора</h2></div>'+
+      '<button type="button" data-do="close" aria-label="Закрыть">×</button></header>'+
+      '<div class="pl-tools"><details class="pl-date"><summary aria-label="Изменить период">'+e(periodTitle())+'</summary>'+
+      '<div class="pl-period"><label>Режим<select id="plMode">'+opts([["month","Месяц · все банки"],["week","Неделя · Альфа"]])+
+      '</select></label><label>'+(when()==="week"?'Неделя':'Месяц')+'<input id="plPeriod" type="'+when()+'" value="'+e(period)+'"></label></div></details>'+
+      '<span class="pl-progress">В черновике <b>'+draftSize()+'</b></span></div>'+
+      '<div class="pl-layout"><nav class="pl-nav" aria-label="Выбрать банк">'+banks.map(x=>'<button data-go="'+e(x.slug)+'" aria-pressed="'+(x===b)+'" aria-label="'+e(x.name+', выбрано '+pos(x))+'"><b>'+e(labelOf(x))+'</b><span>'+pos(x)+'</span></button>').join("")+'</nav>'+
+      '<main class="pl-main"><p role="status" class="pl-message'+(notice==="Черновик сохранён"?" pl-sr":"")+'">'+e(notice)+'</p>'+(b?card(b):'<p>Банков пока нет. Добавьте банк в основном редакторе.</p>')+
+      '<details class="pl-summary"><summary>Что выбрать в приложениях <span>'+draftSize()+'</span></summary><p>Это черновик. В банках категории нужно выбрать отдельно.</p>'+
+      banks.map(x=>'<p><b>'+e(x.name)+'</b>: '+e(names(x).join(", ")||"ничего не отмечено")+'</p>').join("")+'</details></main></div></div>';
+    box.querySelector("#plMode").value=when();
   }
+
   function input(k,label,v,max) {
     return '<label>'+label+'<input data-f="'+k+'" maxlength="'+max+'" value="'+e(v)+'"></label>';
   }
@@ -97,26 +123,28 @@
       '<label class="pl-check pl-warn"><input id="plManual" type="checkbox" required> Я проверил фактический выбор в приложении банка</label>'+
       '<button type="submit">Подтвердить этот банк</button></form></div>';
   }
-  function feedback(s) { const el=box.querySelector(".pl-message"); if(el) el.textContent=s; }
+  function feedback(s) { const el=box.querySelector(".pl-message"); if(el) {el.classList.remove("pl-sr");el.textContent=s; el.scrollIntoView({block:"center"});} }
   async function load(next) {
     const v=++generation;
     const r=await api("planner?period="+encodeURIComponent(next)+"&profile="+encodeURIComponent(profile));
     if(v!==generation) return;
-    period=next; banks=r.banks; notice=""; render();
+    period=next; banks=r.banks; notice=""; expanded=null; render(); box.scrollTop=0;
   }
   async function persist(b, action, changes) {
+    const scroll=box.scrollTop;
     const r=await api("planner","POST",{action,bank:b.slug,period,profile,revision:b.revision,...changes});
     banks=banks.map(x=>x.slug===b.slug?r.bank:x);
-    notice=action==="confirm"?"Фактический выбор сохранён. Другие банки не изменены.":"Черновик сохранён. В банке ничего не изменилось.";
+    notice=action==="confirm"?"Фактический выбор сохранён. Другие банки не изменены.":"Черновик сохранён";
     if(r.warning) notice=r.warning;
     render();
+    box.scrollTop=action==="draft"&&changes.selected?scroll:0;
     if(action==="confirm") await dashboard();
   }
   const meta = b => ({offers:b.offers,selected:b.selected,slots:b.slots,pool_complete:b.pool_complete});
   async function guarded(fn) {
-    if(busy) return; busy=true; box.inert=true;
+    if(busy) return; const pick=document.activeElement?.dataset.pick; busy=true; box.inert=true;
     try{await fn();}catch(err){feedback(err.message+" Если данные изменились, закройте и снова откройте план.");}
-    finally{busy=false; box.inert=false;}
+    finally{busy=false; box.inert=false; if(pick!==undefined) box.querySelector('[data-pick="'+pick+'"]')?.focus({preventScroll:true});}
   }
   box.addEventListener("change", ev=>{
     const t=ev.target;
@@ -133,14 +161,29 @@
     guarded(()=>persist(b,"draft",{...meta(b),selected}));
   });
   box.addEventListener("click", ev=>{
-    const t=ev.target.closest("[data-do]"); if(!t || busy) return;
+    if (busy) return;
+    const go=ev.target.closest("[data-go]");
+    if(go){
+      activeSlug=go.dataset.go; expanded=null; notice=""; render(); box.scrollTop=0;
+      box.querySelector('[data-go][aria-pressed="true"]')?.focus({preventScroll:true}); return;
+    }
+    const more=ev.target.closest("[data-details]");
+    if(more){
+      const idx=Number(more.dataset.details);
+      expanded=expanded===idx?null:idx;
+      for(const btn of box.querySelectorAll("[data-details]")){
+        const open=expanded===Number(btn.dataset.details);
+        btn.setAttribute("aria-expanded",String(open)); document.getElementById(btn.getAttribute("aria-controls")).hidden=!open;
+      }return;
+    }
+    const t=ev.target.closest("[data-do]"); if(!t) return;
     const op=t.dataset.do;
     if(op==="close"){box.close();return;}
-    if(op==="back"){render(); return;}
+    if(op==="back"){render(); box.scrollTop=0; return;}
     if(op==="add"){box.querySelector("#plRows").insertAdjacentHTML("beforeend",offerFields({},editing));return;}
     if(op==="delete"){t.closest(".pl-row").remove();return;}
     const b=banks.find(x=>x.slug===t.closest("[data-bank]")?.dataset.bank);
-    if(op==="edit") edit(b); if(op==="review") review(b);
+    if(op==="edit") {edit(b);box.scrollTop=0;} if(op==="review") {review(b);box.scrollTop=0;}
   });
   box.addEventListener("submit", ev=>{
     ev.preventDefault();
@@ -155,7 +198,7 @@
       guarded(()=>persist(b,"confirm",{actual,manually_confirmed:box.querySelector("#plManual").checked}));
     }
   });
-  box.addEventListener("close",()=>{ generation++; banks=[]; editing=confirming=null; box.replaceChildren(); });
+  box.addEventListener("close",()=>{ generation++; banks=[]; expanded=activeSlug=editing=confirming=null; box.replaceChildren(); });
   window.CashbackPlanner={async open(args){api=args.request; dashboard=args.reload; month=args.month; profile=args.person; zone=args.zone;
     await load(month); if(!box.open) box.showModal();
   }};

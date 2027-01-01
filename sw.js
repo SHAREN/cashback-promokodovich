@@ -1,4 +1,4 @@
-const CACHE = "cashback-promokodovich-v19";
+const CACHE = "cashback-promokodovich-v20";
 const SHELL = [
   "./",
   "./index.html",
@@ -27,11 +27,29 @@ self.addEventListener("install", event => {
   self.skipWaiting();
 });
 
+// Keep only this app's offline snapshots when the shell is replaced. Do not
+// clear caches belonging to other apps on this origin or copy private APIs.
 self.addEventListener("activate", event => {
-  event.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-  );
-  self.clients.claim();
+  event.waitUntil((async () => {
+    const next = await caches.open(CACHE);
+    const previous = (await caches.keys()).filter(k =>
+      /^cashback-promokodovich-v\d+$/.test(k) && k !== CACHE
+    ).sort((a,b) => Number(b.split("-v").pop()) - Number(a.split("-v").pop()));
+    const scope = new URL(self.registration.scope);
+    for (const name of previous) {
+      const old = await caches.open(name);
+      for (const request of await old.keys()) {
+        const url = new URL(request.url);
+        if (url.origin !== scope.origin || ![scope.pathname+"data.json", scope.pathname+"api/month"].includes(url.pathname)) continue;
+        if (!(await next.match(request))) {
+          const snapshot = await old.match(request);
+          if (snapshot?.ok) await next.put(request, snapshot);
+        }
+      }
+      await caches.delete(name);
+    }
+    await self.clients.claim();
+  })());
 });
 
 async function networkFirstData(request) {
