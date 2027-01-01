@@ -31,7 +31,9 @@ def payload(month):
         bank("yandeks-pey","Яндекс Пэй","points",[row("Супермаркеты","5%","баллами"),row("Такси","5%","рублями")]),
         bank("wildberries-bank","Wildberries Банк","points",[
             row("Автоуслуги и автозапчасти","7%","баллами"),
-            row("Заправки","6%","баллами"),row("На всё","2%","баллами"),row("Цветы","15%","баллами")])]
+            row("Заправки","6%","баллами"),row("На всё","2%","баллами"),row("Цветы","15%","баллами")]),
+        bank("ozon","Неизвестный банк","unknown",[row("Ставка без типа","5%",detail=False),row("Известная ставка","3%","рублями")]),
+        bank("vtb","Смешанный с неизвестной ставкой","rubles",[row("Рубли","3%","рублями"),{**row("Неизвестный тип","5%",detail=False),"reward_type":"unknown"}])]
     return {"period":month,"period_label":month,"calendar_timezone":"Asia/Yekaterinburg","default_profile":"primary",
             "profiles":[{"key":"primary","name":"Fixture","banks":primary},
                         {"key":"secondary","name":"Fixture 2","banks":[bank("sber","Сбербанк","points",[row("Другой профиль","5%","баллами")])]}]}
@@ -86,9 +88,21 @@ def run():
                     trigger=wbrow.locator("[data-entry-toggle]")
                     assert trigger.bounding_box()["height"]>=44
                     expect(wbrow.locator(".rate")).to_contain_text("7%")
-                    expect(wbrow.locator(".rate")).to_contain_text("баллами")
+                    expect(wb.locator(".bank-subtitle")).to_have_text("начисление баллами")
+                    expect(wb.locator(".rate small")).to_have_count(0) # uniform card uses header unit only
+                    expect(trigger).to_have_attribute("aria-label",__import__("re").compile("баллами"))
+                    alfa=page.locator(".bank").filter(has_text="Альфа-Банк")
+                    expect(alfa.locator(".rate small")).to_have_count(0) # uniform rubles
+                    unknown=page.locator(".bank").filter(has_text="Неизвестный банк")
+                    expect(unknown.locator(".bank-subtitle")).to_have_text("тип начисления не указан")
+                    expect(unknown.locator(".entry").first.locator(".rate small")).to_have_text("тип не указан")
+                    expect(unknown.locator(".entry").nth(1).locator(".rate small")).to_have_text("рублями")
+                    mixed_unknown=page.locator(".bank").filter(has_text="Смешанный с неизвестной ставкой")
+                    expect(mixed_unknown.locator(".entry").first.locator(".rate small")).to_have_text("рублями")
+                    expect(mixed_unknown.locator(".entry").nth(1).locator(".rate small")).to_have_text("тип не указан")
                     mixed=page.locator(".bank").filter(has_text="Яндекс Пэй").locator(".entry").nth(1)
                     expect(mixed.locator(".rate")).to_contain_text("рублями")
+                    expect(page.locator(".bank").filter(has_text="Яндекс Пэй").locator(".entry").first.locator(".rate small")).to_have_text("баллами")
                     trigger.click();expect(trigger).to_have_attribute("aria-expanded","true")
                     detail=wbrow.locator(".entry-details");expect(detail).to_be_visible()
                     expect(detail).to_contain_text("До 500 ₽ за период")

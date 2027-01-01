@@ -105,7 +105,7 @@ def verify_cache_upgrade(browser,origin):
     page=ctx.new_page()
     page.goto(origin+"/cashback/manifest.json")
     result=page.evaluate("""async () => {
-      const owned=await caches.open("cashback-promokodovich-v25");
+      const owned=await caches.open("cashback-promokodovich-v26");
       const unrelated=await caches.open("different-app-test");
       await unrelated.put("/other",new Response("keep"));
       await owned.put("/cashback/api/month?month=2026-03",new Response("snapshot"));
@@ -114,8 +114,8 @@ def verify_cache_upgrade(browser,origin):
       await navigator.serviceWorker.register("./sw.js",{scope:"./"});
       await navigator.serviceWorker.ready;
       if (!navigator.serviceWorker.controller) await new Promise(resolve=>navigator.serviceWorker.addEventListener("controllerchange",resolve,{once:true}));
-      const dest=await caches.open("cashback-promokodovich-v26");
-      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v25"),
+      const dest=await caches.open("cashback-promokodovich-v27");
+      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v26"),
               await (await dest.match("/cashback/api/month?month=2026-03")).text(),
               await (await dest.match("/cashback/data.json")).text(),!await dest.match("/cashback/api/session")];
     }""")

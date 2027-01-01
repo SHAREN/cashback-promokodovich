@@ -351,3 +351,6 @@ button{font:inherit}.app-shell{width:min(100%,780px);min-height:100vh;margin:0 a
 .weekly-history>summary::before{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
 .weekly-history[open]>summary::before{transform:rotate(45deg)}
 .weekly-history>summary:focus-visible{outline:2px solid #d1baff;outline-offset:-3px}
+
+.entry-line:has(.rate:not(:has(small))) {min-height:52px}
+.entry-line .rate:not(:has(small)) strong{font-size:18px}
