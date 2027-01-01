@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+import planner
+
 from flask import Flask, jsonify, make_response, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
@@ -332,6 +334,66 @@ def require_person():
     return person, None
 
 
+@app.get("/cashback/api/editor-state")
+def editor_state():
+    person, error = require_person()
+    if error:
+        return error
+    period = valid_month(request.args.get("month", ""))
+    with closing(connect()) as conn:
+        conn.execute("BEGIN")
+        banks = []
+        for b in conn.execute("""SELECT b.id,b.slug,b.name,COALESCE(p.reward_type,b.reward_type) AS unit
+                FROM profile_banks p JOIN banks b ON b.id=p.bank_id
+                WHERE p.person_key=? AND b.active=1""", (person,)):
+            entries, complete, revision = planner.canon(conn, (person, b["id"], period))
+            banks.append(dict(slug=b["slug"],name=b["name"],reward_type=b["unit"],entries=entries,
+                              complete=complete,actual_revision=revision))
+        return jsonify(banks=banks)
+
+
+@app.errorhandler(planner.Conflict)
+def changed(error):
+    return jsonify(error=str(error)), 409
+
+
+@app.route("/cashback/api/planner", methods=["GET", "POST"])
+def category_planner():
+    person, error = require_person()
+    if error:
+        return error
+    data = json_body() if request.method == "POST" else request.args
+    if data.get("profile", person) != person:
+        return jsonify(error="Профиль входа изменился. Откройте план снова"), 409
+    period = data.get("period", "")
+    if not isinstance(period, str):
+        raise ValueError("Укажите период")
+    if "-W" in period:
+        catalog.week_bounds(period)
+        if not re.fullmatch(r"20[2-9][0-9]-W[0-9]{2}", period):
+            raise ValueError("Неделя вне диапазона")
+    else:
+        valid_month(period)
+    with closing(connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE" if request.method == "POST" else "BEGIN")
+        banks = [b for b in catalog.profile_banks(conn, person)
+                 if "-W" not in period or b["slug"] == "alfa"]
+        if request.method == "GET":
+            return jsonify(person=person, period=period,
+                           banks=[planner.state(conn, catalog, person, b, period) for b in banks])
+        bank = next((b for b in banks if b["slug"] == data.get("bank")), None)
+        if bank is None:
+            return jsonify(error="Банк недоступен для этого профиля и периода"), 403
+        result = planner.write(conn, catalog, normal_entries, person, bank, period, data)
+        conn.commit()
+        if data.get("action") == "confirm":
+            try:
+                catalog.publish_web(conn)
+            except OSError:
+                return jsonify(bank=result, warning="Фактический выбор сохранён, но обновить офлайн-копию не удалось")
+        return jsonify(bank=result)
+
+
 @app.route("/cashback/api/save", methods=["POST"])
 def save_bank():
     person, error = require_person()
@@ -353,7 +415,6 @@ def save_bank():
     with closing(connect()) as conn:
         if bank_slug:
             bank = catalog.resolve_bank(conn, bank_slug)
-            catalog.ensure_profile_bank(conn, person, bank["id"])
         else:
             # New bank may have the same name as an existing shared catalog entry.
             existing = None
@@ -361,15 +422,25 @@ def save_bank():
                 existing = catalog.resolve_bank(conn, bank_name)
             except ValueError:
                 pass
-            bank = catalog.add_bank(conn, bank_name, [], reward_type if not existing else None, person)
+            bank = existing or catalog.add_bank(conn, bank_name, [], reward_type, person)
+        conn.execute("BEGIN IMMEDIATE")
+        key = (person, bank["id"], period)
+        _, _, revision = planner.canon(conn, key)
+        if data.get("actual_revision", "new") != revision:
+            raise planner.Conflict("Набор изменился. Откройте редактор заново")
+        catalog.ensure_profile_bank(conn, person, bank["id"])
+        for entry, raw in zip(entries, data["entries"]):
+            if raw.get("reward_type") in ("points", "rubles"):
+                entry["reward_type"] = raw["reward_type"]
         conn.execute(
             "UPDATE profile_banks SET reward_type=?,updated_at=? WHERE person_key=? AND bank_id=?",
             (reward_type, catalog.now_iso(), person, bank["id"]),
         )
-        catalog.replace_month(conn, person, bank["name"], period, entries, "manual", "pwa-editor")
-        if not complete:
-            catalog.set_month_complete(conn, person, bank["id"], period, False)
-            conn.commit()
+        conn.execute("DELETE FROM cashbacks WHERE person_key=? AND bank_id=? AND period=?", key)
+        for entry in entries:
+            catalog.upsert_cashback(conn, *key, entry, "manual", "pwa-editor")
+        catalog.set_month_complete(conn, *key, complete)
+        conn.commit()
         catalog.publish_web(conn)
         return jsonify(ok=True, person=person, bank=bank["name"], month=period,
                        count=len(entries), complete=complete)
@@ -427,8 +498,9 @@ def copy_bank():
         ).fetchone()
         if not member:
             return jsonify(error="Банк не относится к вашему профилю"), 403
+        conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
-            "SELECT category,cashback,limit_text,conditions,note FROM cashbacks "
+            "SELECT category,cashback,limit_text,conditions,note,reward_type FROM cashbacks "
             "WHERE person_key=? AND bank_id=? AND period=? ORDER BY id",
             (person, bank["id"], source),
         ).fetchall()

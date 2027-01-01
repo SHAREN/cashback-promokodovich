@@ -94,3 +94,24 @@ button{font:inherit}.app-shell{width:min(100%,780px);min-height:100vh;margin:0 a
 @media(max-width:390px){.category-edit-main{grid-template-columns:minmax(0,1fr) 82px 30px;gap:6px}}
 
 @media(min-width:640px){.app-shell{padding-left:24px;padding-right:24px}.reward-group-list{grid-template-columns:1fr 1fr;align-items:start}.brand-icon{width:72px;height:72px;border-radius:22px}}
+
+.planner-dialog { width:min(940px,96vw); max-width:96vw; max-height:92dvh; padding:0; overflow:auto }
+.pl-shell { padding:clamp(12px,3vw,26px); text-align:left }
+.pl-head,.pl-bank-title,.pl-actions,.pl-period {display:flex;align-items:center;justify-content:space-between;gap:.65rem;flex-wrap:wrap}
+.pl-head h2,.pl-bank-title h3 {margin:.3rem 0} .pl-shell small,.pl-state,.pl-actual{opacity:.82}
+.pl-shell button,.pl-shell input,.pl-shell select{font:inherit;color:inherit}
+.pl-shell button {min-height:40px;padding:.45rem .7rem;border:1px solid #80808075;border-radius:10px;background:transparent;cursor:pointer}
+.pl-shell button:disabled{opacity:.55;cursor:default}
+.pl-period label,.pl-row label {display:grid;gap:.2rem}
+.pl-period input,.pl-period select,.pl-row input:not([type=checkbox]),.pl-row select {background:Canvas;color:CanvasText;border:1px solid #8889;border-radius:7px; padding:.45rem;min-width:0;width:100%;box-sizing:border-box}
+.pl-banks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:.8rem;align-items:start}
+.pl-bank,.pl-summary,.pl-row {border:1px solid #80808066;border-radius:12px;padding:.75rem;min-width:0;overflow-wrap:anywhere}
+.pl-state,.pl-actual,.pl-offer small,.pl-alt {font-size:.84rem}
+.pl-offer {border-top:1px solid #80808044;padding:.55rem 0}
+.pl-offer label,.pl-check {display:flex!important;align-items:center;gap:.5rem;min-height:40px}
+.pl-offer small,.pl-alt {display:block;margin-left:1.55rem}
+.pl-alt {border-left:3px solid #bb8846;padding-left:.5rem;margin-top:.25rem}
+.pl-summary,.pl-warn,.pl-actual,.pl-actions,.pl-row {margin-top:.7rem}
+.pl-message:empty {display:none}.pl-message{font-weight:600}
+.pl-row {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:end;gap:.6rem}
+@media(max-width:600px){.planner-dialog{width:100%;max-width:100%;max-height:100dvh}.edit-toolbar{flex-wrap:wrap}}

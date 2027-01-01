@@ -63,3 +63,5 @@ Service Worker отдельно кэширует HTML, CSS, JavaScript, manifest
 - [Архитектура](docs/ARCHITECTURE.md)
 - [Развёртывание и восстановление](docs/DEPLOYMENT.md)
 - [Ручной редактор, безопасность и API](docs/WEB_EDITOR.md)
+
+Планирование до подключения категорий: [План выбора по всем банкам](docs/CATEGORY_PLANNER.md).

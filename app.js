@@ -143,7 +143,7 @@
   }
 
   function entryHtml(entry) {
-    const bits = [entry.week ? "Недельная категория Альфы · к обычному кэшбэку" : "", entry.week_label, entry.limit_text, entry.conditions, entry.note].filter(Boolean);
+    const bits = [entry.week ? "Недельная категория Альфы · к обычному кэшбэку" : "", entry.week_label, entry.reward_type === "points" ? "баллами" : entry.reward_type === "rubles" ? "рублями" : "", entry.limit_text, entry.conditions, entry.note].filter(Boolean);
     return `<div class="entry">
       ${categoryIcon(entry.category)}
       <div class="rate">${escapeHtml(entry.cashback || "—")}</div>

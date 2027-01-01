@@ -41,8 +41,10 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.get_json())
 
     def save(self, name="Новый Банк", slug="", rate="7%", month="2026-11"):
+        state = self.client.get("/cashback/api/editor-state?month="+month).get_json().get("banks", [])
+        rev = next((b["actual_revision"] for b in state if b["slug"] == slug or b["name"] == name), "new")
         return self.post("save", {
-            "month":month,"bank_slug":slug,"bank_name":name,
+            "actual_revision":rev, "month":month,"bank_slug":slug,"bank_name":name,
             "reward_type":"rubles","complete":True,
             "entries":[{"category":"Кафе и рестораны","cashback":rate,
                         "limit":"до 500 ₽","conditions":"от 1000 ₽"}]})
@@ -129,8 +131,10 @@ class EditorTests(unittest.TestCase):
         self.login("secondary")
         self.assertEqual(self.save(slug=slug, rate="2").status_code, 200)
         self.login("primary")
+        state = self.client.get("/cashback/api/editor-state?month=2026-11").get_json()["banks"]
+        rev = next(b["actual_revision"] for b in state if b["slug"] == slug)
         response = self.post("save", {
-            "month": "2026-11", "bank_slug": slug, "reward_type": "points",
+            "actual_revision": rev, "month": "2026-11", "bank_slug": slug, "reward_type": "points",
             "complete": True, "entries": [{"category": "Кафе", "cashback": "5"}],
         })
         self.assertEqual(response.status_code, 200, response.get_json())
@@ -220,7 +224,9 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(self.save().status_code,200)
         info = self.client.get("/cashback/api/month?month=2026-11").get_json()
         slug = next(b["slug"] for b in info["profiles"][0]["banks"] if b["name"]=="Новый Банк")
-        result = self.post("save",{"month":"2026-11","bank_slug":slug,
+        state = self.client.get("/cashback/api/editor-state?month=2026-11").get_json()["banks"]
+        rev = next(b["actual_revision"] for b in state if b["slug"] == slug)
+        result = self.post("save",{"actual_revision":rev,"month":"2026-11","bank_slug":slug,
             "reward_type":"rubles","complete":False,
             "entries":[{"category":"Все покупки","cashback":"1,5%"}]})
         self.assertEqual(result.status_code,200,result.get_json())
