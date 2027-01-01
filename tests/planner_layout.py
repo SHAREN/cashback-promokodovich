@@ -105,7 +105,7 @@ def verify_cache_upgrade(browser,origin):
     page=ctx.new_page()
     page.goto(origin+"/cashback/manifest.json")
     result=page.evaluate("""async () => {
-      const owned=await caches.open("cashback-promokodovich-v21");
+      const owned=await caches.open("cashback-promokodovich-v22");
       const unrelated=await caches.open("different-app-test");
       await unrelated.put("/other",new Response("keep"));
       await owned.put("/cashback/api/month?month=2026-03",new Response("snapshot"));
@@ -114,10 +114,65 @@ def verify_cache_upgrade(browser,origin):
       await navigator.serviceWorker.register("./sw.js",{scope:"./"});
       await navigator.serviceWorker.ready;
       if (!navigator.serviceWorker.controller) await new Promise(resolve=>navigator.serviceWorker.addEventListener("controllerchange",resolve,{once:true}));
-      const dest=await caches.open("cashback-promokodovich-v22");
-      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v21"),
+      const dest=await caches.open("cashback-promokodovich-v23");
+      return [(await caches.keys()).includes("different-app-test"),!(await caches.keys()).includes("cashback-promokodovich-v22"),
               await (await dest.match("/cashback/api/month?month=2026-03")).text(),
               await (await dest.match("/cashback/data.json")).text(),!await dest.match("/cashback/api/session")];
     }""")
     assert result==[True,True,"snapshot","dashboard",True],result
     ctx.close()
+
+def exercise_overlap_examples(browser,origin,cookies):
+    bs=populate();by={b["slug"]:b for b in bs}
+    def entries(slug,rows):
+        b=by[slug]
+        for i,(category,rate,unit,selected) in enumerate(rows):
+            b["offers"][i].update(category=category,cashback=rate,reward_type=unit,automatic=False)
+            if selected:b["selected"].append(category.lower().replace("ё","е"))
+    entries("ozon",[
+        ("Топливо и АЗС","3%","rubles",False),("Электроника и бытовая техника","3%","rubles",False),
+        ("Автоуслуги","4%","rubles",False),("Супермаркеты","2%","rubles",False)])
+    entries("apelsin-pay-alfa-bank",[("Техника","5%","rubles",True),("Ювелирные изделия","5%","rubles",True)])
+    entries("ak-bars-bank",[("Топливо","4%","rubles",True),("Кафе и рестораны","3%","rubles",True)])
+    entries("wildberries-bank",[
+        ("Заправки","6%","points",True),("Автоуслуги и автозапчасти","7%","points",True),("Ювелирные украшения","7%","points",True)])
+    entries("t-bank",[("Бытовая техника","4%","rubles",False),("Автосервисы","5%","rubles",False)])
+    entries("yandeks-pey",[("Яндекс Лавка","9%","rubles",True),("Яндекс Такси","5%","rubles",True)])
+    entries("vtb",[("Магнит в ВТБ Онлайн","15%","rubles",True),("Электроника","6%","rubles",True)])
+    by["ak-bars-bank"]["slots"]=None
+    folder=os.environ.get("PLANNER_SCREENSHOTS")
+    for w,h in [(360,740),(390,844),(430,900)]:
+        ctx=browser.new_context(viewport={"width":w,"height":h},is_mobile=True,has_touch=True,service_workers="block")
+        ctx.add_cookies(cookies);page=ctx.new_page()
+        page.route("**/api/planner?*",lambda r:r.fulfill(json={"banks":bs}))
+        page.goto(origin+"/cashback/");page.locator("#openPlanner").click()
+        dlg=page.locator("#plannerDialog");expect(dlg).to_be_visible()
+        def bank(s):dlg.locator("[data-go="+s+"]").click()
+        def row(i):return dlg.locator(".pl-offer").nth(i)
+        def preview(i):return row(i).locator(".pl-picked-preview")
+        bank("ozon")
+        expect(preview(0)).to_contain_text("Ак Барс · 4% ₽")
+        expect(preview(0)).to_contain_text("WB · 6% балл.")
+        expect(preview(0)).not_to_contain_text("Автоуслуги")
+        expect(preview(1)).to_contain_text("Апельсин · 5% ₽")
+        expect(preview(1)).to_contain_text("Частично: электроника")
+        expect(preview(2)).to_contain_text("WB · 7% балл.")
+        expect(preview(2)).to_contain_text("Частично: автоуслуги")
+        expect(preview(2)).not_to_contain_text("Ак Барс")
+        expect(preview(3)).to_have_count(0)
+        if folder:page.screenshot(path=str(Path(folder)/f"ozon-overlap-{w}.png"))
+        bank("t-bank")
+        expect(preview(0)).to_have_count(0) # Appliance category is not the Apelsin electronics alias.
+        expect(preview(1)).to_have_count(0) # Auto services/repair != fuel.
+        bank("apelsin-pay-alfa-bank")
+        expect(preview(1)).to_contain_text("WB · 7% балл.")
+        bank("ak-bars-bank")
+        expect(preview(0)).to_contain_text("WB · 6% балл.")
+        expect(dlg.locator(".pl-slot")).to_contain_text("2 из ?")
+        dlg.locator("[data-do=slots]").click()
+        expect(dlg.locator("#plQuickSlots")).to_have_value("")
+        assert dlg.evaluate("d=>d.scrollWidth <= d.clientWidth + 1")
+        if folder:page.screenshot(path=str(Path(folder)/f"ak-bars-limit-{w}.png"))
+        dlg.get_by_text("Отмена",exact=True).click()
+        expect(dlg.locator("#plSlotForm")).to_have_count(0)
+        ctx.close()

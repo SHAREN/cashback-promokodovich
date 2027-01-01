@@ -43,17 +43,26 @@
     ["бытовая техника","бытовая техника"],["электроника","электроника"],["медицина","медицина"],
     ["фитнес-клубы","фитнес-клубы"],["салоны красоты","салоны красоты"],["гостиницы","отели"],["отели","отели"],
     ["доставка еды","доставка еды"],["доставка","доставка"],["ювелирные изделия","ювелирные изделия"],
-    ["такси","такси"],["транспорт","транспорт"],["азс","АЗС"],["автосервисы","автосервисы"],
+    ["такси","такси"],["транспорт","транспорт"],
+    ["азс","топливо"],["топливо","топливо"],["заправки","топливо"],["автозаправки","топливо"],
+    ["автоуслуги","автоуслуги"],["автозапчасти","автозапчасти"],["автосервисы","автосервисы"],
+    ["связь","связь"],["билеты на спортивные матчи","спортивные билеты"],
+    ["любые покупки","все покупки"],["все покупки","все покупки"],["на все покупки","все покупки"],["на все","все покупки"],
+    ["ювелирные украшения","ювелирные изделия"],
+    ["товары для детей","детские товары"],
     ["детские товары","детские товары"],["зоотовары","зоотовары"],["товары для дома","товары для дома"]
   ]);
-  function categoryParts(category) {
+  function categoryParts(category,bank) {
+    // The user's Apelsin offer is recorded as the short name "Техника".
+    // It overlaps electronics, but does not establish coverage of appliances.
+    if(bank?.slug==="apelsin-pay-alfa-bank"&&key(category)==="техника") return ["электроника"];
     const parts=key(category).split(/\s*(?:[,;/+&]|\s+(?:и|или)\s+)\s*/);
     if(parts.some(p=>!components.has(p))) return null;
     return [...new Set(parts.map(p=>components.get(p)))];
   }
-  function overlap(a,b) {
+  function overlap(a,b,bankA,bankB) {
     if(key(a)===key(b)) return {partial:false,parts:[]};
-    const left=categoryParts(a),right=categoryParts(b);
+    const left=categoryParts(a,bankA),right=categoryParts(b,bankB);
     if(!left||!right) return null;
     const shared=left.filter(x=>right.includes(x));
     if(!shared.length) return null;
@@ -63,7 +72,7 @@
     return banks.filter(peer=>peer.slug!==b.slug).flatMap(peer=>{
       const actuals=peer.confirmed?(peer.actual||[]):[];
       const rows=peer.offers.map(offer=>{
-        const match=overlap(o.category,offer.category);
+        const match=overlap(o.category,offer.category,b,peer);
         const actual=actuals.find(p=>key(p.category)===key(offer.category));
         const chosen=!offer.automatic&&peer.selected.includes(key(offer.category));
         return {bank:peer,offer,actual,chosen,match};
@@ -71,7 +80,7 @@
       // A confirmed offer may no longer be present in the current draft pool.
       for(const actual of actuals){
         if(rows.some(p=>p.actual===actual)) continue;
-        const match=overlap(o.category,actual.category);
+        const match=overlap(o.category,actual.category,b,peer);
         if(match) rows.push({bank:peer,actual,chosen:false,match});
       }
       return rows;
@@ -174,7 +183,7 @@
     ).join("")+(picked.length>2?'<span class="pl-picked-item pl-picked-more">+'+(picked.length-2)+' в сравнении</span>':'')+'</span>';
   }
 
-  let activeSlug = null, expanded = null;
+  let activeSlug = null, expanded = null, slotEditing = false;
   const draftSize = () => banks.reduce((n,b)=>n+b.selected.length,0);
   const pos = b => b.selected.length+" / "+(b.slots===null?"?":b.slots);
   function reward(o) {
@@ -220,10 +229,30 @@
         (detail.length?'<div class="pl-eyebrow">Условия категории</div><ul class="pl-terms">'+detail.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul>':'')+
         peerList(peers)+'</div>':'')+'</div>';
   }
+  function slotCounter(b) {
+    const quantity=b.selected.length+' из '+(b.slots===null?'?':b.slots);
+    const caption=b.slots===null?"лимит неизвестен":"Изменить лимит";
+    const icon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l5-1 11-11-4-4L5 15zM13 7l4 4"/></svg>';
+    if(when()==="week") return '<div class="pl-slot"><b>'+quantity+'</b><small>Недельный лимит</small></div>';
+    return '<button type="button" class="pl-slot pl-slot-button" data-do="slots" aria-expanded="'+slotEditing+'" aria-label="Изменить лимит мест, выбрано '+quantity+'"><b>'+quantity+' '+icon+'</b><small>'+caption+'</small></button>';
+  }
+  function slotEditor(b) {
+    if(!slotEditing||when()==="week") return "";
+    return '<form id="plSlotForm" class="pl-slot-form"><label>Сколько мест доступно в банке?<input id="plQuickSlots" type="number" inputmode="numeric" min="0" max="40" step="1" placeholder="Неизвестно" value="'+e(b.slots)+'"></label>'+
+      '<small>Сейчас выбрано '+b.selected.length+'. Автоматические категории не занимают места. Пустое поле — лимит неизвестен.</small>'+
+      '<p class="pl-slot-error" role="alert"></p><div class="pl-actions"><button type="submit">Сохранить лимит</button><button type="button" data-do="cancel-slots">Отмена</button></div></form>';
+  }
+  async function saveSlots(b,slots) {
+    slotEditing=false;
+    try{
+      if(slots===b.slots){render();return;}
+      await persist(b,"draft",{...meta(b),slots});
+    }catch(error){slotEditing=true;throw error;}
+  }
   function card(b) {
     const common=commonTerms(b), acknowledged=b.confirmed?(b.actual.map(a=>a.category).join(", ")||"нет категорий"):"не подтверждено";
     return '<article class="pl-bank" data-bank="'+e(b.slug)+'"><div class="pl-bank-heading"><div><div class="pl-eyebrow">Категории банка</div><h3>'+e(b.name)+'</h3></div>'+
-      '<div class="pl-slot"><b>'+b.selected.length+' из '+(b.slots===null?'?':b.slots)+'</b><small>'+(b.slots===null?'лимит неизвестен':'выбрано')+'</small></div></div>'+
+      slotCounter(b)+'</div>'+slotEditor(b)+
       '<div class="pl-meta"><span>'+count(b.offers.length,"предложение","предложения","предложений")+' · '+(b.pool_complete?'полный список':'список неполный')+'</span></div>'+
       modeRow(b)+(common.length?'<details class="pl-common"><summary>Общие условия банка</summary><ul>'+common.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'')+
       '<div class="pl-rows">'+b.offers.map((o,i)=>offerRow(b,o,i,common)).join("")+'</div>'+
@@ -289,7 +318,7 @@
     const v=++generation;
     const r=await api("planner?period="+encodeURIComponent(next)+"&profile="+encodeURIComponent(profile));
     if(v!==generation) return;
-    period=next; banks=r.banks; notice=""; expanded=null; render(); box.scrollTop=0;
+    period=next; banks=r.banks; notice=""; expanded=null; slotEditing=false; render(); box.scrollTop=0;
   }
   async function persist(b, action, changes) {
     const scroll=box.scrollTop;
@@ -307,6 +336,12 @@
     try{await fn();}catch(err){feedback(err.message+" Если данные изменились, закройте и снова откройте план.");}
     finally{busy=false; box.inert=false; if(pick!==undefined) box.querySelector('[data-pick="'+pick+'"]')?.focus({preventScroll:true});}
   }
+  box.addEventListener("input", ev=>{
+    if(ev.target.id==="plQuickSlots"){
+      const err=box.querySelector(".pl-slot-error");
+      if(err) err.textContent="";
+    }
+  });
   box.addEventListener("change", ev=>{
     const t=ev.target;
     if(t.id==="plMode") {
@@ -325,7 +360,7 @@
     if (busy) return;
     const go=ev.target.closest("[data-go]");
     if(go){
-      activeSlug=go.dataset.go; expanded=null; notice=""; render(); box.scrollTop=0;
+      activeSlug=go.dataset.go; expanded=null; slotEditing=false; notice=""; render(); box.scrollTop=0;
       box.querySelector('[data-go][aria-pressed="true"]')?.focus({preventScroll:true}); return;
     }
     const wb=ev.target.closest("[data-wb-mode]");
@@ -351,10 +386,30 @@
     if(op==="add"){box.querySelector("#plRows").insertAdjacentHTML("beforeend",offerFields({},editing));return;}
     if(op==="delete"){t.closest(".pl-row").remove();return;}
     const b=banks.find(x=>x.slug===t.closest("[data-bank]")?.dataset.bank);
-    if(op==="edit") {edit(b);box.scrollTop=0;} if(op==="review") {review(b);box.scrollTop=0;}
+    if(op==="slots"||op==="cancel-slots"){
+      if(!b||when()==="week") return;
+      slotEditing=op==="slots"?!slotEditing:false; const scroll=box.scrollTop;
+      render(); box.scrollTop=scroll;
+      if(slotEditing) box.querySelector("#plQuickSlots").focus();
+      else box.querySelector("[data-do=slots]").focus({preventScroll:true});
+      return;
+    }
+    if(op==="edit") {slotEditing=false;edit(b);box.scrollTop=0;} if(op==="review") {slotEditing=false;review(b);box.scrollTop=0;}
   });
   box.addEventListener("submit", ev=>{
     ev.preventDefault();
+    if(ev.target.id==="plSlotForm") {
+      const b=banks.find(x=>x.slug===activeSlug);
+      if(!b||when()==="week") return;
+      const raw=box.querySelector("#plQuickSlots").value;
+      const slots=raw===""?null:Number(raw);
+      const err=box.querySelector(".pl-slot-error");
+      if(slots!==null&&(!Number.isInteger(slots)||slots<0||slots>40)){err.textContent="Введите число от 0 до 40.";return;}
+      if(slots!==null&&slots<b.selected.length){
+        err.textContent="Выбрано "+b.selected.length+". Сначала снимите лишние категории. Ничего не удалено.";return;
+      }
+      guarded(()=>saveSlots(b,slots));return;
+    }
     if(ev.target.id==="plForm") {
       const b=editing, v=box.querySelector("#plSlots").value;
       const offers=[...box.querySelectorAll(".pl-row")].map(r=>Object.fromEntries([...r.querySelectorAll("[data-f]")].map(i=>[i.dataset.f,i.type==="checkbox"?i.checked:i.value.trim()])));
@@ -366,7 +421,7 @@
       guarded(()=>persist(b,"confirm",{actual,manually_confirmed:box.querySelector("#plManual").checked}));
     }
   });
-  box.addEventListener("close",()=>{ generation++; banks=[]; expanded=activeSlug=editing=confirming=null; box.replaceChildren(); });
+  box.addEventListener("close",()=>{ generation++; banks=[]; slotEditing=false; expanded=activeSlug=editing=confirming=null; box.replaceChildren(); });
   window.CashbackPlanner={async open(args){api=args.request; dashboard=args.reload; month=args.month; profile=args.person; zone=args.zone;
     await load(month); if(!box.open) box.showModal();
   }};
