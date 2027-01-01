@@ -63,9 +63,11 @@ def run():
                 page.locator("#unlockForm button[type=submit]").click()
                 dlg=page.locator("#plannerDialog")
                 expect(dlg).to_be_visible()
-                expect(dlg.locator(".pl-bank")).to_have_count(4)  # all configured banks, even empty ones
+                expect(dlg.locator("[data-go]")).to_have_count(4)  # all configured banks, even empty ones
                 assert dlg.evaluate("d=>d.scrollWidth <= d.clientWidth + 2")
                 def card(slug):
+                    btn=dlg.locator('[data-go="'+slug+'"]')
+                    if btn.get_attribute("aria-pressed")!="true":btn.click()
                     return dlg.locator('[data-bank="'+slug+'"]')
                 def setup(slug, rows, slots):
                     card(slug).get_by_text("Изменить предложения и места").click()
@@ -83,15 +85,24 @@ def run():
                             ("Кино","8","points",False),("Базовое","1","rubles",True)],2)
                 setup("sber",[("Аптеки","7","points",False)],None)
                 expect(card("sber")).to_contain_text("лимит неизвестен")
-                expect(card("vtb")).to_contain_text("другая единица")
+                card("vtb").locator("[data-details]").first.click()
+                expect(card("vtb").locator(".pl-peers")).to_contain_text("баллами")
+                expect(card("vtb").locator(".pl-amount").first).to_contain_text("рублями")
                 def pick(c,i):
                     # Click, rather than expecting immediate optimistic state while the CAS write is pending.
                     c.locator("[data-pick]").nth(i).click()
                     expect(c.locator("[data-pick]").nth(i)).to_be_checked()
+                stale=ctx.new_page();stale.goto(origin+"/cashback/");stale.locator("#openPlanner").click()
+                stale.locator("[data-go=vtb]").click()
                 pick(card("vtb"),0); pick(card("vtb"),1); pick(card("sber"),0)
+                stale.locator("[data-pick]").nth(2).click()
+                expect(stale.locator(".pl-message")).to_contain_text("снова откройте план")
+                expect(stale.locator("[data-pick]").nth(2)).not_to_be_checked()
+                stale.close()
                 expect(card("vtb").locator("[data-pick]").nth(2)).to_be_disabled()
                 expect(card("vtb")).to_contain_text("2 из 2")
-                expect(card("vtb")).to_contain_text("уже в плане")
+                card("vtb").locator("[data-details]").first.click()
+                expect(card("vtb").locator(".pl-peers")).to_contain_text("уже в плане")
                 page.reload();page.locator("#openPlanner").click()
                 expect(card("vtb")).to_contain_text("2 из 2")
                 expect(card("sber")).to_contain_text("не подтверждено")
@@ -100,7 +111,7 @@ def run():
                 dlg.locator("[data-actual]").nth(2).check()
                 dlg.locator("#plManual").check()
                 dlg.get_by_text("Подтвердить этот банк",exact=True).click()
-                expect(card("vtb").locator(".pl-actual")).to_contain_text("Кино")
+                expect(dlg.locator(".pl-actual")).to_contain_text("Кино")
                 expect(card("vtb").locator(".pl-actual")).not_to_contain_text("Кафе")
                 expect(card("sber").locator(".pl-actual")).to_contain_text("не подтверждено")
                 expect(dlg.locator(".pl-summary")).to_contain_text("Аптеки, Кафе")
@@ -109,11 +120,23 @@ def run():
                 expect(page.locator("#banks")).not_to_contain_text("Кафе")
                 page.locator("#openPlanner").click()
                 other="2029-06" if period!="2029-06" else "2029-07"
+                dlg.locator(".pl-date>summary").click()
                 page.locator("#plPeriod").fill(other)
                 expect(card("vtb")).to_contain_text("0 предложений")
+                dlg.locator(".pl-date>summary").click()
                 page.locator("#plPeriod").fill(period)
                 expect(card("vtb")).to_contain_text("2 из 2")
+                dlg.locator(".pl-date>summary").click()
+                page.locator("#plMode").select_option("week")
+                expect(dlg.locator("[data-go]")).to_have_count(1)
+                expect(dlg.locator(".pl-bank h3")).to_have_text("Альфа-Банк")
+                dlg.locator("[data-do=edit]").click()
+                expect(dlg.locator("#plSlots")).to_have_value("1")
+                expect(dlg.locator("#plSlots")).to_have_attribute("readonly","")
                 assert not errors,errors
+                from planner_layout import exercise, verify_cache_upgrade
+                exercise(browser,origin,ctx.cookies())
+                verify_cache_upgrade(browser,origin)
                 browser.close()
         finally:
             http.shutdown();worker.join(5);http.server_close()
