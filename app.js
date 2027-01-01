@@ -142,16 +142,23 @@
          + (past.length ? '<details class="weekly-history"><summary>История недельных категорий</summary><div class="entries">' + past.map(entry => entryHtml(entry,bank)).join("") + '</div></details>' : "");
   }
 
+  function bankUnit(bank) {
+    return bank.reward_type==="points"?"баллами":bank.reward_type==="rubles"?"рублями":"тип не указан";
+  }
   function entryUnit(entry,bank) {
     // The existing public snapshot stores row-specific units in the explicit
     // "Начисление:" note prefix. It takes precedence over the bank's default.
     const exact=String(entry.note||"").match(/^Начисление:\s*(баллами|рублями)\./i)?.[1];
     if(entry.reward_type==="points"||entry.reward_type==="rubles")return entry.reward_type==="points"?"баллами":"рублями";
     if(exact)return exact.toLowerCase();
-    return bank.reward_type==="points"?"баллами":bank.reward_type==="rubles"?"рублями":"тип не указан";
+    if(Object.hasOwn(entry,"reward_type"))return "тип не указан";
+    return bankUnit(bank);
   }
   function entryHtml(entry,bank) {
     const unit=entryUnit(entry,bank);
+    const defaultUnit=bankUnit(bank);
+    const showUnit=defaultUnit==="тип не указан"||unit!==defaultUnit||
+      [...(bank.entries||[]),...(bank.weekly_entries||[])].some(item=>entryUnit(item,bank)!==defaultUnit);
     const bits=[
       ["",entry.week?"Недельная категория Альфы · к обычному кэшбэку":""],
       ["Период",entry.week_label],["Лимит",entry.limit_text],
@@ -160,7 +167,7 @@
     const id="cashback-detail-"+(++entrySerial);
     const line=`
       ${categoryIcon(entry.category)}
-      <span class="rate"><strong>${escapeHtml(entry.cashback || "—")}</strong><small>${escapeHtml(unit)}</small></span>
+      <span class="rate"><strong>${escapeHtml(entry.cashback || "—")}</strong>${showUnit?`<small>${escapeHtml(unit)}</small>`:""}</span>
       <span class="category"><span class="category-name">${escapeHtml(entry.category)}</span>${entry.week?'<small class="entry-week">Недельная категория</small>':''}</span>
       ${bits.length?'<span class="entry-chevron" aria-hidden="true"></span>':''}`;
     if(!bits.length)return `<div class="entry"><div class="entry-line entry-static">${line}</div></div>`;
@@ -242,7 +249,7 @@
             ${bankLogo(bank)}
             <div class="bank-copy">
               <div class="bank-name">${escapeHtml(bank.name)}</div>
-              <div class="bank-subtitle">${bank.reward_type === "points" ? "начисление баллами" : "кэшбэк рублями"}</div>
+              <div class="bank-subtitle">${bank.reward_type === "points" ? "начисление баллами" : bank.reward_type === "rubles" ? "кэшбэк рублями" : "тип начисления не указан"}</div>
             </div>
           </div>
           ${editing ? `<div class="bank-actions">
@@ -262,8 +269,9 @@
     }
 
     const groups = [
-      { type:"rubles", title:"Рублёвые", badge:"₽", banks:allBanks.filter(bank => (bank.reward_type || "rubles") === "rubles") },
-      { type:"points", title:"Балловые", badge:"★", banks:allBanks.filter(bank => bank.reward_type === "points") }
+      { type:"rubles", title:"Рублёвые", badge:"₽", banks:allBanks.filter(bank => bank.reward_type === "rubles") },
+      { type:"points", title:"Балловые", badge:"★", banks:allBanks.filter(bank => bank.reward_type === "points") },
+      { type:"unknown", title:"Тип начисления не указан", badge:"?", banks:allBanks.filter(bank => !["rubles","points"].includes(bank.reward_type)) }
     ].filter(group => group.banks.length);
 
     els.banks.innerHTML = groups.map(group => `<section class="reward-group reward-${group.type}">
