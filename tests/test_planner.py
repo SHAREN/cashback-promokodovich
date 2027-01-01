@@ -74,7 +74,8 @@ class PlannerTests(unittest.TestCase):
         public=self.client.get("/cashback/api/month?month="+self.period).json["banks"]
         tab={b["slug"]:b for b in public}
         self.assertEqual(tab["sber"]["entries"],[])
-        self.assertEqual(next(x for x in tab["vtb"]["entries"] if x["category"]=="A")["reward_type"],"points")
+        self.assertIn("баллами",next(x for x in tab["vtb"]["entries"] if x["category"]=="A")["note"])
+        self.assertEqual(next(x for x in after["vtb"]["actual"] if x["category"]=="A")["reward_type"],"points")
         with closing(api.connect()) as c:
             self.assertTrue(api.catalog.month_is_complete(c,"primary",api.catalog.resolve_bank(c,"vtb")["id"],self.period))
             self.assertFalse(api.catalog.month_is_complete(c,"primary",api.catalog.resolve_bank(c,"sber")["id"],self.period))

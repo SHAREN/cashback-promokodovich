@@ -15,10 +15,60 @@ def digest(obj):
     return hashlib.sha256(encode(obj).encode()).hexdigest()
 
 
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS offer_drafts (
+ person_key TEXT NOT NULL REFERENCES profiles(person_key),
+ bank_id INTEGER NOT NULL REFERENCES banks(id), period TEXT NOT NULL,
+ entries_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(person_key,bank_id,period));
+CREATE TABLE IF NOT EXISTS planner_bank_plans (
+ person_key TEXT NOT NULL REFERENCES profiles(person_key),
+ bank_id INTEGER NOT NULL REFERENCES banks(id), period TEXT NOT NULL,
+ state_json TEXT NOT NULL, revision INTEGER NOT NULL,
+ PRIMARY KEY(person_key,bank_id,period));
+CREATE TABLE IF NOT EXISTS planner_changes (
+ id INTEGER PRIMARY KEY, person_key TEXT NOT NULL REFERENCES profiles(person_key),
+ bank_id INTEGER NOT NULL REFERENCES banks(id), period TEXT NOT NULL,
+ action TEXT NOT NULL, changed_at TEXT NOT NULL, state_json TEXT NOT NULL);
+"""
+
+
+def ensure_schema(conn):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='planner_changes'").fetchone():
+        conn.executescript("BEGIN IMMEDIATE;\n"+SCHEMA+"\nCOMMIT;")
+
+
+UNIT_LABEL = {"points": "Начисление: баллами.", "rubles": "Начисление: рублями."}
+
+
+def put_actual(conn, cat, key, entry, source_type, ref):
+    """Keep row-specific units readable even to unmodified Hermes/old PWA clients.
+    In existing row provenance the suffix records that this writer added the label;
+    an ordinary user-authored note that happens to say the same is never stripped.
+    """
+    unit = entry.get("reward_type")
+    if unit in UNIT_LABEL:
+        entry = {**entry, "note": (UNIT_LABEL[unit] + " " + str(entry.get("note", ""))).strip()}
+        ref += "/unit/" + unit
+    cat.upsert_cashback(conn, *key, entry, source_type, ref)
+
+
+def read_actual(row):
+    d = dict(row)
+    src = str(d.pop("source_ref") or "")
+    prefix, sep, unit = src.rpartition("/unit/")
+    if sep and (prefix in ("pwa-planner","pwa-editor") or prefix.startswith("copy:")) and unit in UNIT_LABEL:
+        d["reward_type"] = unit
+        d["note"] = d["note"].removeprefix(UNIT_LABEL[unit]).lstrip()
+    else:
+        d["reward_type"] = None
+    return d
+
+
 def canon(conn, key):
     where = " WHERE person_key=? AND bank_id=? AND period=?"
-    entries = [dict(r) for r in conn.execute(
-        'SELECT category,cashback,limit_text AS "limit",conditions,note,reward_type FROM cashbacks'
+    entries = [read_actual(r) for r in conn.execute(
+        'SELECT category,cashback,limit_text AS "limit",conditions,note,source_ref FROM cashbacks'
         + where + " ORDER BY category_key", key)]
     status = conn.execute("SELECT complete FROM bank_month_status" + where, key).fetchone()
     unit = conn.execute("""SELECT COALESCE(p.reward_type,b.reward_type) FROM banks b
@@ -119,7 +169,7 @@ def write(conn, cat, normalize, person, bank, period, data):
         meta = {k: old[k] for k in ("slots", "pool_complete", "selected")}
         conn.execute("DELETE FROM cashbacks WHERE person_key=? AND bank_id=? AND period=?", key)
         for entry in actual:
-            cat.upsert_cashback(conn, *key, entry, "manual", "pwa-planner")
+            put_actual(conn, cat, key, entry, "manual", "pwa-planner")
         cat.set_month_complete(conn, *key, True)
     else:
         raise ValueError("Неизвестное действие планировщика")

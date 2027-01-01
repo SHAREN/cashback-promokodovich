@@ -409,24 +409,6 @@ def init_db(conn: sqlite3.Connection) -> None:
             sent_at TEXT NOT NULL,
             PRIMARY KEY (person_key, period, notification_date)
         );
-        -- Shared available-offer pool: intentionally compatible with the MCP proposal (#4).
-        CREATE TABLE IF NOT EXISTS offer_drafts (
-            person_key TEXT NOT NULL REFERENCES profiles(person_key),
-            bank_id INTEGER NOT NULL REFERENCES banks(id), period TEXT NOT NULL,
-            entries_json TEXT NOT NULL, updated_at TEXT NOT NULL,
-            PRIMARY KEY(person_key,bank_id,period)
-        );
-        CREATE TABLE IF NOT EXISTS planner_bank_plans (
-            person_key TEXT NOT NULL REFERENCES profiles(person_key),
-            bank_id INTEGER NOT NULL REFERENCES banks(id), period TEXT NOT NULL,
-            state_json TEXT NOT NULL, revision INTEGER NOT NULL,
-            PRIMARY KEY(person_key,bank_id,period)
-        );
-        CREATE TABLE IF NOT EXISTS planner_changes (
-            id INTEGER PRIMARY KEY, person_key TEXT NOT NULL REFERENCES profiles(person_key),
-            bank_id INTEGER NOT NULL REFERENCES banks(id), period TEXT NOT NULL,
-            action TEXT NOT NULL, changed_at TEXT NOT NULL, state_json TEXT NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS weekly_banks (
             person_key TEXT NOT NULL REFERENCES profiles(person_key) ON DELETE CASCADE,
             bank_id INTEGER NOT NULL REFERENCES banks(id) ON DELETE CASCADE,
@@ -452,8 +434,6 @@ def init_db(conn: sqlite3.Connection) -> None:
         )
 
     migrate_person_scope(conn)
-    if "reward_type" not in table_columns(conn, "cashbacks"):
-        conn.execute("ALTER TABLE cashbacks ADD COLUMN reward_type TEXT")
 
     profile_bank_columns = {row["name"] for row in conn.execute("PRAGMA table_info(profile_banks)")}
     if "reward_type" not in profile_bank_columns:
@@ -610,12 +590,11 @@ def upsert_cashback(
         source_ref,
         ts,
         ts,
-        entry.get("reward_type"),
     )
     conn.execute(
         """
-        INSERT INTO cashbacks(person_key,bank_id,period,category,category_key,cashback,limit_text,conditions,note,source_type,source_ref,created_at,updated_at,reward_type)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        INSERT INTO cashbacks(person_key,bank_id,period,category,category_key,cashback,limit_text,conditions,note,source_type,source_ref,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(person_key,bank_id,period,category_key) DO UPDATE SET
           category=excluded.category,
           cashback=excluded.cashback,
@@ -624,7 +603,6 @@ def upsert_cashback(
           note=excluded.note,
           source_type=excluded.source_type,
           source_ref=excluded.source_ref,
-          reward_type=excluded.reward_type,
           updated_at=excluded.updated_at
         """,
         values,
@@ -759,7 +737,7 @@ def weekly_entries_for_month(conn: sqlite3.Connection, person_key: str, bank: sq
     while start <= on_date and (start < month_start or start.strftime("%Y-%m") == period):
         week = week_period(start)
         rows = conn.execute(
-            "SELECT category,cashback,limit_text,conditions,note,updated_at,reward_type FROM cashbacks "
+            "SELECT category,cashback,limit_text,conditions,note,updated_at FROM cashbacks "
             "WHERE person_key=? AND bank_id=? AND period=?",
             (person_key, bank["id"], week),
         ).fetchall()
@@ -784,7 +762,7 @@ def web_payload(conn: sqlite3.Connection, period: str | None = None, *,
         banks: list[dict[str, Any]] = []
         for bank in profile_banks(conn, profile["person_key"]):
             rows = conn.execute(
-                "SELECT category,cashback,limit_text,conditions,note,updated_at,reward_type FROM cashbacks "
+                "SELECT category,cashback,limit_text,conditions,note,updated_at FROM cashbacks "
                 "WHERE person_key=? AND bank_id=? AND period=? ORDER BY category COLLATE NOCASE",
                 (profile["person_key"], bank["id"], period),
             ).fetchall()
@@ -827,16 +805,6 @@ def web_payload(conn: sqlite3.Connection, period: str | None = None, *,
 
 
 def publish_web(conn: sqlite3.Connection, path: Path = WEB_DATA_PATH) -> Path:
-    # Serialize snapshot creation and the filesystem replace with other catalog
-    # writers. An older publisher must not finish last and roll back offline PWA.
-    if not conn.in_transaction:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            return _publish_locked(conn, path)
-    return _publish_locked(conn, path)
-
-
-def _publish_locked(conn: sqlite3.Connection, path: Path) -> Path:
     payload = web_payload(conn)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")

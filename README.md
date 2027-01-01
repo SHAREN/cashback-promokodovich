@@ -21,6 +21,8 @@
 - SQLite: `~/.hermes/cashback-promokodovich/cashback.sqlite3`
 - Skill: `~/.hermes/skills/cashback-promokodovich/SKILL.md`
 
+[План выбора по всем банкам](docs/CATEGORY_PLANNER.md): сравнение предложений, черновик и ручное подтверждение.
+
 Веб-часть развёрнута в:
 
 - `/var/www/example/cashback/`
@@ -63,5 +65,3 @@ Service Worker отдельно кэширует HTML, CSS, JavaScript, manifest
 - [Архитектура](docs/ARCHITECTURE.md)
 - [Развёртывание и восстановление](docs/DEPLOYMENT.md)
 - [Ручной редактор, безопасность и API](docs/WEB_EDITOR.md)
-
-Планирование до подключения категорий: [План выбора по всем банкам](docs/CATEGORY_PLANNER.md).

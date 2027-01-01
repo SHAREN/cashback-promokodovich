@@ -181,6 +181,7 @@ def normal_entries(items: object) -> list[dict]:
 def connect():
     conn = catalog.connect(catalog.DEFAULT_DB)
     conn.execute("PRAGMA busy_timeout=5000")
+    planner.ensure_schema(conn)
     return conn
 
 
@@ -438,7 +439,7 @@ def save_bank():
         )
         conn.execute("DELETE FROM cashbacks WHERE person_key=? AND bank_id=? AND period=?", key)
         for entry in entries:
-            catalog.upsert_cashback(conn, *key, entry, "manual", "pwa-editor")
+            planner.put_actual(conn, catalog, key, entry, "manual", "pwa-editor")
         catalog.set_month_complete(conn, *key, complete)
         conn.commit()
         catalog.publish_web(conn)
@@ -500,7 +501,7 @@ def copy_bank():
             return jsonify(error="Банк не относится к вашему профилю"), 403
         conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
-            "SELECT category,cashback,limit_text,conditions,note,reward_type FROM cashbacks "
+            'SELECT category,cashback,limit_text AS "limit",conditions,note,source_ref FROM cashbacks '
             "WHERE person_key=? AND bank_id=? AND period=? ORDER BY id",
             (person, bank["id"], source),
         ).fetchall()
@@ -512,10 +513,9 @@ def copy_bank():
         ).fetchone()
         if existing:
             return jsonify(error="В целевом месяце уже есть категории. Откройте банк для редактирования"), 409
-        entries = [dict(row) for row in rows]
+        entries = [planner.read_actual(row) for row in rows]
         for entry in entries:
-            entry["limit"] = entry.pop("limit_text")
-        catalog.replace_month(conn, person, bank["name"], target, entries, "import", f"copy:{source}")
+            planner.put_actual(conn, catalog, (person, bank["id"], target), entry, "import", f"copy:{source}")
         catalog.set_month_complete(conn, person, bank["id"], target, False)
         conn.commit()
         catalog.publish_web(conn)
