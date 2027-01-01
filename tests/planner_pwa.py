@@ -36,6 +36,9 @@ def run():
         with closing(api.connect()) as conn, conn:
             for slug in ("vtb","sber"):
                 api.catalog.ensure_profile_bank(conn,"primary",api.catalog.resolve_bank(conn,slug)["id"])
+            api.catalog.add_bank(conn,"Авито Кошелёк",["авито-fixture"],"rubles","primary")
+            api.catalog.add_bank(conn,"Т-Банк",["t-bank-fixture"],"rubles","primary")
+            api.catalog.add_bank(conn,"Wildberries Банк",["wb-fixture"],"points","primary")
             conn.commit(); api.catalog.publish_web(conn)
 
         @api.app.get("/cashback/",defaults={"name":"index.html"})
@@ -63,7 +66,7 @@ def run():
                 page.locator("#unlockForm button[type=submit]").click()
                 dlg=page.locator("#plannerDialog")
                 expect(dlg).to_be_visible()
-                expect(dlg.locator("[data-go]")).to_have_count(4)  # all configured banks, even empty ones
+                expect(dlg.locator("[data-go]")).to_have_count(7)  # all configured banks, even empty ones
                 assert dlg.evaluate("d=>d.scrollWidth <= d.clientWidth + 2")
                 def card(slug):
                     btn=dlg.locator('[data-go="'+slug+'"]')
@@ -72,13 +75,14 @@ def run():
                 def setup(slug, rows, slots):
                     card(slug).get_by_text("Изменить предложения и места").click()
                     if slots is not None: page.locator("#plSlots").fill(str(slots))
+                    while dlg.locator(".pl-row").count()>1: dlg.locator("[data-do=delete]").last.click()
                     for i,(category,rate,unit,auto) in enumerate(rows):
                         if i: dlg.locator("[data-do=add]").click()
                         r=dlg.locator(".pl-row").nth(i)
                         r.locator("[data-f=category]").fill(category)
                         r.locator("[data-f=cashback]").fill(rate)
                         r.locator("[data-f=reward_type]").select_option(unit)
-                        if auto:r.locator("[data-f=automatic]").check()
+                        r.locator("[data-f=automatic]").set_checked(auto)
                     dlg.get_by_text("Сохранить предложения",exact=True).click()
                     expect(card(slug)).to_be_visible()
                 setup("vtb",[("Аптеки","3","rubles",False),("Кафе","2","rubles",False),
@@ -102,7 +106,7 @@ def run():
                 expect(card("vtb").locator("[data-pick]").nth(2)).to_be_disabled()
                 expect(card("vtb")).to_contain_text("2 из 2")
                 card("vtb").locator("[data-details]").first.click()
-                expect(card("vtb").locator(".pl-peers")).to_contain_text("уже в плане")
+                expect(card("vtb").locator(".pl-peers")).to_contain_text("В плане")
                 page.reload();page.locator("#openPlanner").click()
                 expect(card("vtb")).to_contain_text("2 из 2")
                 expect(card("sber")).to_contain_text("не подтверждено")
@@ -126,10 +130,142 @@ def run():
                 dlg.locator(".pl-date>summary").click()
                 page.locator("#plPeriod").fill(period)
                 expect(card("vtb")).to_contain_text("2 из 2")
+                card("vtb").locator("[data-pick]").nth(1).click()
+                expect(card("vtb").locator("[data-pick]").nth(1)).not_to_be_checked()
+                setup("avito-koshelek",[("Рестораны","7","rubles",False),("Кафе","3","rubles",False),("Мобильная связь","5","rubles",False),("ТВ","6","rubles",False),("Интернет","2","rubles",False)],5)
+                setup("alfa",[("Кафе и рестораны","4","rubles",False),("Интернет, мобильная связь и ТВ","4","rubles",False),("Кафе","2","rubles",False),("Рестораны","3","rubles",False),("Фастфуд","8","rubles",False),("Все покупки","1","rubles",False),("Кафе и бренд X","9","rubles",False)],3)
+                # Until explicitly chosen the other available offer is not an indicator.
+                expect(card("alfa").locator(".pl-picked-preview")).to_have_count(0)
+                def row(slug,i):return card(slug).locator(".pl-offer").nth(i)
+                def badge(slug,i):return row(slug,i).locator(".pl-picked-preview")
+                pick(card("avito-koshelek"),0)
+                expect(badge("alfa",0)).to_contain_text("В плане: Авито · 7% ₽")
+                expect(badge("alfa",0)).to_contain_text("Частично: рестораны")
+                expect(badge("alfa",3)).to_have_text("В плане: Авито · 7% ₽")
+                expect(badge("alfa",2)).to_have_count(0) # cafes != restaurants
+                expect(badge("alfa",4)).to_have_count(0) # fast food
+                expect(badge("alfa",5)).to_have_count(0) # all purchases
+                expect(badge("alfa",6)).to_have_count(0) # brand-specific
+                assert not row("alfa",0).locator(".pl-detail-body").is_visible()
+                row("alfa",0).locator("[data-details]").click()
+                expect(row("alfa",0).locator(".pl-peers")).to_contain_text("Рестораны · пересечение: рестораны")
+                # Choose a knowingly duplicated category; reverse overlap is visible too.
+                pick(card("alfa"),0)
+                expect(badge("avito-koshelek",0)).to_contain_text("В плане: Альфа · 4% ₽")
+                expect(badge("avito-koshelek",0)).to_contain_text("Частично: рестораны")
+                # Another bank's cafes and restaurants paid as points.
+                setup("sber",[("Кафе и рестораны","5","points",False),("Рестораны","3","points",True)],None)
+                pick(card("sber"),0)
+                expect(badge("alfa",0)).to_contain_text("Сбер · 5% балл.")
+                expect(badge("alfa",0)).to_contain_text("Авито · 7% ₽")
+                expect(badge("alfa",3)).not_to_contain_text("3%") # automatic is not a chosen category
+                for i in (2,3,4):pick(card("avito-koshelek"),i)
+                expect(badge("alfa",1)).to_contain_text("Частично: мобильная связь")
+                expect(badge("alfa",1)).to_contain_text("Частично: ТВ")
+                expect(badge("alfa",1)).to_contain_text("+1 в сравнении")
+                row("alfa",1).locator("[data-details]").click()
+                expect(row("alfa",1).locator(".pl-peers")).to_contain_text("Интернет · пересечение: интернет")
+                # Reload: state is server-saved and indicator not local only.
+                page.reload();page.locator("#openPlanner").click()
+                expect(badge("alfa",0)).to_contain_text("Авито · 7% ₽")
+                row("avito-koshelek",0).locator("[data-pick]").click()
+                expect(row("avito-koshelek",0).locator("[data-pick]")).not_to_be_checked()
+                expect(badge("alfa",0)).not_to_contain_text("Авито")
+                expect(badge("alfa",0)).to_contain_text("Сбер")
+                # Confirmed != draft: mark actual restaurants while draft remains unchecked.
+                card("avito-koshelek").get_by_text("Сверить с банком").click()
+                dlg.locator("[data-actual]").nth(0).check();dlg.locator("#plManual").check()
+                dlg.get_by_text("Подтвердить этот банк",exact=True).click()
+                expect(badge("alfa",0)).to_contain_text("Подтверждено: Авито · 7% ₽")
+                expect(badge("alfa",0)).to_contain_text("В плане: Сбер · 5% балл.")
+                expect(row("avito-koshelek",0).locator("[data-pick]")).not_to_be_checked()
+                # Change the offered rate, leave older actual untouched. Must show confirmed 7%, not new offer 9%.
+                setup("avito-koshelek",[("Рестораны","9","rubles",False)],5)
+                expect(badge("alfa",0)).to_contain_text("Подтверждено: Авито · 7% ₽")
+                expect(badge("alfa",0)).not_to_contain_text("Авито · 9% ₽")
+                row("alfa",0).locator("[data-pick]").click()
+                expect(row("alfa",0).locator("[data-pick]")).not_to_be_checked()
+                row("sber",0).locator("[data-pick]").click()
+                expect(row("sber",0).locator("[data-pick]")).not_to_be_checked()
+                # Exact requested direction at 360 CSS px: compound Avito -> single T-Bank,
+                # plus triple overlap and the negative broad/brand/automatic cases.
+                page.set_viewport_size({"width":360,"height":740})
+                setup("avito-koshelek",[("Кафе и рестораны","7","rubles",False),("Все покупки","1","rubles",True),("Яндекс Лавка","8","rubles",False),("Магнит в приложении","8","rubles",False)],5)
+                setup("t-bank",[("Рестораны","3","rubles",False),("Кафе, бары и рестораны","3","rubles",False),("Бары","3","rubles",False),("Супермаркеты","2","rubles",False),("Фастфуд","2","rubles",False)],3)
+                # The earlier confirmed restaurants may exist even without matching draft pool.
+                pick(card("avito-koshelek"),0)
+                pick(card("avito-koshelek"),2);pick(card("avito-koshelek"),3)
+                expect(badge("t-bank",0)).to_contain_text("В плане: Авито · 7% ₽")
+                expect(badge("t-bank",0)).to_contain_text("Частично: рестораны")
+                expect(badge("t-bank",1)).to_contain_text("Частично: кафе, рестораны")
+                expect(badge("t-bank",2)).to_have_count(0)
+                expect(badge("t-bank",3)).to_have_count(0)
+                expect(badge("t-bank",4)).to_have_count(0)
+                assert dlg.evaluate("d=>d.scrollWidth <= d.clientWidth+1")
+                # Remove Avito's selected draft; its already-confirmed actual remains distinct.
+                row("avito-koshelek",0).locator("[data-pick]").click()
+                expect(row("avito-koshelek",0).locator("[data-pick]")).not_to_be_checked()
+                expect(badge("t-bank",0)).not_to_contain_text("В плане: Авито")
+                expect(badge("t-bank",0)).to_contain_text("Подтверждено: Авито · 7% ₽")
+                # Single persisted WB monthly mode. A qualified maximum remains unknown,
+                # a manually entered rate not corresponding to the two imported rates is untouched.
+                wb="wildberries-bank"
+                card(wb).get_by_text("Изменить предложения и места").click()
+                dlg.locator("#plSlots").fill("3")
+                for i,(category,rate,unit,left,right) in enumerate([
+                    ("Кафе","","unknown","5%","6%"),
+                    ("Рестораны","","unknown","2,5%","до 6,5%"),
+                    ("Книги","","unknown","2,25%","3,15%"),
+                    ("Ручная ставка","3","rubles","9%","8%"),
+                    ("Подарок","10","points",None,None)]):
+                    if i:dlg.locator("[data-do=add]").click()
+                    r=dlg.locator(".pl-row").nth(i)
+                    r.locator("[data-f=category]").fill(category)
+                    r.locator("[data-f=cashback]").fill(rate)
+                    r.locator("[data-f=reward_type]").select_option(unit)
+                    if left:
+                        r.locator("[data-f=conditions]").fill(f"Рублёвый режим: {left}; режим баллами: {right}. Условия не проверены.")
+                        r.locator("[data-f=note]").fill("Особое примечание. Режим начисления в плане не выбран.")
+                dlg.get_by_text("Сохранить предложения",exact=True).click()
+                pick(card(wb),0);pick(card(wb),2)
+                expect(card(wb).locator("[data-wb-mode=points]")).to_have_attribute("aria-pressed","false")
+                card(wb).locator("[data-wb-mode=points]").click()
+                expect(card(wb).locator("[data-wb-mode=points]")).to_have_attribute("aria-pressed","true")
+                expect(row(wb,0).locator(".pl-dual strong")).to_have_text(["6%","5%"])
+                expect(row(wb,1).locator(".pl-dual strong")).to_have_text(["до 6,5%","2,5%"])
+                expect(row(wb,2).locator(".pl-dual strong")).to_have_text(["3,15%","2,25%"])
+                expect(row(wb,3).locator(".pl-amount strong")).to_have_text("3%")
+                expect(row(wb,4).locator(".pl-amount strong")).to_have_text("10%")
+                expect(card(wb).locator("[data-pick]:checked")).to_have_count(2)
+                expect(card(wb).locator(".pl-actual")).to_contain_text("не подтверждено")
+                page.reload();page.locator("#openPlanner").click()
+                expect(card(wb).locator("[data-wb-mode=points]")).to_have_attribute("aria-pressed","true")
+                expect(card(wb).locator("[data-pick]:checked")).to_have_count(2)
+                card(wb).get_by_text("Изменить предложения и места").click()
+                expect(dlg.locator(".pl-row").nth(0).locator("[data-f=cashback]")).to_have_value("6")
+                expect(dlg.locator(".pl-row").nth(0).locator("[data-f=reward_type]")).to_have_value("points")
+                expect(dlg.locator(".pl-row").nth(0).locator("[data-f=conditions]")).to_have_value("Рублёвый режим: 5%; режим баллами: 6%. Условия не проверены.")
+                expect(dlg.locator(".pl-row").nth(0).locator("[data-f=note]")).to_have_value("Особое примечание. Режим начисления в плане: баллами.")
+                expect(dlg.locator(".pl-row").nth(1).locator("[data-f=cashback]")).to_have_value("")
+                expect(dlg.locator(".pl-row").nth(1).locator("[data-f=reward_type]")).to_have_value("unknown")
+                dlg.locator("[data-do=back]").click()
+                folder=os.environ.get("PLANNER_SCREENSHOTS")
+                if folder: page.screenshot(path=str(Path(folder)/"wb-points-mode-360.png"))
+                card(wb).get_by_text("Сверить с банком").click()
+                dlg.locator("#plManual").check();dlg.get_by_text("Подтвердить этот банк",exact=True).click()
+                expect(card(wb).locator(".pl-actual")).to_contain_text("Кафе")
+                card(wb).locator("[data-wb-mode=rubles]").click()
+                expect(card(wb).locator("[data-wb-mode=rubles]")).to_have_attribute("aria-pressed","true")
+                expect(card(wb).locator("[data-pick]:checked")).to_have_count(2)
+                expect(card(wb).locator(".pl-actual")).to_contain_text("Кафе")
+                # The actual points rate, not the new ruble draft, is the confirmed rate:
+                expect(badge("alfa",2)).to_contain_text("Подтверждено: WB · 6% балл.")
+                expect(badge("alfa",2)).to_contain_text("В плане: WB · 5% ₽ / 6% балл.")
                 dlg.locator(".pl-date>summary").click()
                 page.locator("#plMode").select_option("week")
                 expect(dlg.locator("[data-go]")).to_have_count(1)
                 expect(dlg.locator(".pl-bank h3")).to_have_text("Альфа-Банк")
+                expect(dlg.locator(".pl-picked-preview")).to_have_count(0)
                 dlg.locator("[data-do=edit]").click()
                 expect(dlg.locator("#plSlots")).to_have_value("1")
                 expect(dlg.locator("#plSlots")).to_have_attribute("readonly","")
