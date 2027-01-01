@@ -22,7 +22,159 @@
   const terms = o => [...new Set([o.limit || o.limit_text,o.conditions,o.note].map(v=>String(v||"").trim()).filter(Boolean))];
   const commonTerms = b => b.offers.length<2 ? [] : terms(b.offers[0]).filter(t=>b.offers.every(o=>terms(o).includes(t)));
   const count = (n,one,few,many) => n+" "+(n%10===1 && n%100!==11?one:n%10>=2 && n%10<=4 && !(n%100>=12 && n%100<=14)?few:many);
-  const links = (b,o) => banks.filter(peer=>peer.slug!==b.slug).flatMap(peer=>peer.offers.filter(p=>key(p.category)===key(o.category)).map(p=>[peer,p]));
+  // Common bank categories are sometimes bundled with "и", commas or slashes.
+  // Interpret a bundle only when *every* component is a known general category.
+  // Unknown labels (including brands, promotions and "all purchases") use exact
+  // equality so a brand-specific offer cannot masquerade as broad coverage.
+  const components = new Map([
+    ["кафе","кафе"],["ресторан","рестораны"],["рестораны","рестораны"],
+    ["бары","бары"],["бар","бары"],["фастфуд","фастфуд"],["фаст-фуд","фастфуд"],
+    ["интернет","интернет"],["домашний интернет","домашний интернет"],
+    ["мобильная связь","мобильная связь"],["сотовая связь","мобильная связь"],
+    ["тв","ТВ"],["телевидение","ТВ"],
+    ["одежда","одежда"],["обувь","обувь"],["аксессуары","аксессуары"],
+    ["аптеки","аптеки"],["аптека","аптеки"],
+    ["товары для спорта","спорттовары"],["спортивные товары","спорттовары"],["спорттовары","спорттовары"],
+    ["спорт","спорт"],["спортивные мероприятия","спортивные мероприятия"],["спортивные билеты","спортивные билеты"],
+    ["косметика","косметика"],["парфюмерия","парфюмерия"],["красота","красота"],["здоровье","здоровье"],
+    ["книги","книги"],["канцтовары","канцтовары"],["цветы","цветы"],["подарки","подарки"],
+    ["кино","кино"],["театры","театры"],["музеи","музеи"],["выставки","выставки"],["концерты","концерты"],
+    ["продукты","продукты"],["продукты питания","продукты"],["супермаркеты","супермаркеты"],
+    ["бытовая техника","бытовая техника"],["электроника","электроника"],["медицина","медицина"],
+    ["фитнес-клубы","фитнес-клубы"],["салоны красоты","салоны красоты"],["гостиницы","отели"],["отели","отели"],
+    ["доставка еды","доставка еды"],["доставка","доставка"],["ювелирные изделия","ювелирные изделия"],
+    ["такси","такси"],["транспорт","транспорт"],["азс","АЗС"],["автосервисы","автосервисы"],
+    ["детские товары","детские товары"],["зоотовары","зоотовары"],["товары для дома","товары для дома"]
+  ]);
+  function categoryParts(category) {
+    const parts=key(category).split(/\s*(?:[,;/+&]|\s+(?:и|или)\s+)\s*/);
+    if(parts.some(p=>!components.has(p))) return null;
+    return [...new Set(parts.map(p=>components.get(p)))];
+  }
+  function overlap(a,b) {
+    if(key(a)===key(b)) return {partial:false,parts:[]};
+    const left=categoryParts(a),right=categoryParts(b);
+    if(!left||!right) return null;
+    const shared=left.filter(x=>right.includes(x));
+    if(!shared.length) return null;
+    return {partial:shared.length!==left.length||shared.length!==right.length,parts:shared};
+  }
+  function links(b,o) {
+    return banks.filter(peer=>peer.slug!==b.slug).flatMap(peer=>{
+      const actuals=peer.confirmed?(peer.actual||[]):[];
+      const rows=peer.offers.map(offer=>{
+        const match=overlap(o.category,offer.category);
+        const actual=actuals.find(p=>key(p.category)===key(offer.category));
+        const chosen=!offer.automatic&&peer.selected.includes(key(offer.category));
+        return {bank:peer,offer,actual,chosen,match};
+      }).filter(p=>p.match);
+      // A confirmed offer may no longer be present in the current draft pool.
+      for(const actual of actuals){
+        if(rows.some(p=>p.actual===actual)) continue;
+        const match=overlap(o.category,actual.category);
+        if(match) rows.push({bank:peer,actual,chosen:false,match});
+      }
+      return rows;
+    });
+  }
+
+  const pickedStates = p => {
+    const states=[];
+    if(p.actual) states.push({kind:"confirmed",offer:p.actual});
+    // If the draft differs from the bank-confirmed rate or reward type, show both.
+    if(p.chosen&&(!p.actual||reward(p.actual).rate!==reward(p.offer).rate||p.actual.reward_type!==p.offer.reward_type))
+      states.push({kind:"draft",offer:p.offer});
+    return states;
+  };
+  const labels = {confirmed:"Подтверждено",draft:"В плане"};
+  // A single WB draft mode is represented using the existing offer fields.
+  // Both imported options remain in their original conditions; confirmed rows
+  // are never edited by the mode control. A qualified "до" cannot become a
+  // definite numeric rate by selecting the mode.
+  const wbModeNote = /Режим начисления в плане\s*(?::\s*(баллами|рублями)|не выбран)\./i;
+  const modeName = {points:"баллами",rubles:"рублями"};
+  const normRate = v => String(v??"").trim().toLowerCase().replace(",",".");
+  function dualRates(bank,o) {
+    if(bank.slug!=="wildberries-bank") return null;
+    const m=String(o.conditions||"").match(/^рубл[её]вый режим:\s*((?:до\s+)?\d{1,3}(?:[.,]\d{1,2})?%)\s*;\s*режим баллами:\s*((?:до\s+)?\d{1,3}(?:[.,]\d{1,2})?%)(?=\s*[.;]|\s*$)/i);
+    if(!m||m.slice(1).some(v=>Number(v.replace(/до\s+/i,"").replace("%","").replace(",","."))>100)) return null;
+    const rates=[
+      {rate:m[1].toLowerCase().replace(".",","),unit:"рублями",mini:"₽",mode:"rubles"},
+      {rate:m[2].toLowerCase().replace(".",","),unit:"баллами",mini:"балл.",mode:"points"}
+    ];
+    // Unknown imported entries or a deliberately chosen matching mode only.
+    // A manually entered different rate must stay authoritative.
+    const empty=!String(o.cashback??"").trim()&&o.reward_type==="unknown";
+    const known=rates.some(r=>r.mode===o.reward_type&&normRate(r.rate)===normRate(o.cashback));
+    return empty||known ? rates : null;
+  }
+  function offerMode(o,rates) {
+    if(o.cashback) return rates.find(r=>r.mode===o.reward_type&&normRate(r.rate)===normRate(o.cashback))?.mode||null;
+    const note=String(o.note||"").match(wbModeNote)?.[1]?.toLowerCase();
+    return note==="баллами"?"points":note==="рублями"?"rubles":null;
+  }
+  function wbDraftMode(b) {
+    const offers=b.offers.map(o=>[o,dualRates(b,o)]).filter(([,r])=>r);
+    const modes=new Set(offers.map(([o,r])=>offerMode(o,r)));
+    return offers.length ? {mode:modes.size===1?[...modes][0]:null}:null;
+  }
+  function modeHint(bank,o) {
+    const dual=dualRates(bank,o);
+    const mode=dual&&offerMode(o,dual);
+    return mode ? "В плане "+modeName[mode] : "Режим не выбран";
+  }
+  function orderedRates(dual,mode) {
+    return [...dual].sort((a,b)=>Number(b.mode===mode)-Number(a.mode===mode));
+  }
+  function compactRate(o,bank,allowDual=true) {
+    const dual=allowDual&&dualRates(bank,o);
+    if(dual) return orderedRates(dual,offerMode(o,dual)).map(r=>r.rate+" "+r.mini).join(" / ");
+    const r=reward(o);
+    if(!o.cashback) return "ставка не указана";
+    return r.rate+" "+({rubles:"₽",points:"балл.",unknown:"тип?"}[o.reward_type]||"тип?");
+  }
+  function amount(bank,o) {
+    const dual=dualRates(bank,o);
+    if(dual) {
+      const mode=offerMode(o,dual);
+      return '<span class="pl-amount pl-dual">'+orderedRates(dual,mode).map(r=>'<span'+(mode===r.mode?' class="pl-mode-active"':'')+'><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span>').join("")+'<small class="pl-mode-note">'+e(modeHint(bank,o))+'</small></span>';
+    }
+    const r=reward(o);
+    return '<span class="pl-amount"><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span>';
+  }
+  function modeRow(b) {
+    const wb=wbDraftMode(b);
+    if(!wb) return "";
+    return '<div class="pl-wb-mode"><span>Режим WB в плане</span>'+
+      '<div>'+["points","rubles"].map(mode=>'<button type="button" data-wb-mode="'+mode+'" aria-pressed="'+(wb.mode===mode)+'">'+(mode==="points"?"Баллами":"Рублями")+'</button>').join("")+'</div>'+
+      '<small>Только черновик, не подключение в банке.</small></div>';
+  }
+  function setWbDraftMode(b,mode) {
+    const offers=b.offers.map(o=>{
+      const dual=dualRates(b,o);
+      if(!dual) return o;
+      const r=dual.find(x=>x.mode===mode), label="Режим начисления в плане: "+modeName[mode]+".";
+      const note=String(o.note||"");
+      const nextNote=wbModeNote.test(note)?note.replace(wbModeNote,label):[note,label].filter(Boolean).join(" ");
+      if(nextNote.length>250) throw Error("Примечание слишком длинное для сохранения режима; уточните его в редакторе.");
+      const exact=!/^до\s/i.test(r.rate);
+      return {...o,cashback:exact?r.rate:"",reward_type:exact?mode:"unknown",note:nextNote};
+    });
+    return persist(b,"draft",{...meta(b),offers});
+  }
+
+  function pickedPreview(peers) {
+    const picked=peers.flatMap(p=>pickedStates(p).map(s=>({p,...s})))
+      .sort((a,b)=>Number(b.kind==="confirmed")-Number(a.kind==="confirmed")
+        ||Number(a.p.match.partial)-Number(b.p.match.partial));
+    if(!picked.length) return "";
+    return '<span class="pl-picked-preview">'+picked.slice(0,2).map(({p,kind,offer})=>
+      '<span class="pl-picked-item '+kind+'"><b>'+labels[kind]+':</b> '+e(labelOf(p.bank))+' · <strong>'+e(compactRate(offer,p.bank,kind!=="confirmed"))+'</strong>'+
+        (kind!=="confirmed"&&dualRates(p.bank,offer)?'<small class="pl-match">'+e(modeHint(p.bank,offer))+'</small>':'')+
+        (p.match.partial?'<small class="pl-match">Частично: '+e(p.match.parts.join(", "))+'</small>':'')+'</span>'
+    ).join("")+(picked.length>2?'<span class="pl-picked-item pl-picked-more">+'+(picked.length-2)+' в сравнении</span>':'')+'</span>';
+  }
+
   let activeSlug = null, expanded = null;
   const draftSize = () => banks.reduce((n,b)=>n+b.selected.length,0);
   const pos = b => b.selected.length+" / "+(b.slots===null?"?":b.slots);
@@ -40,21 +192,30 @@
   }
   function peerList(peers) {
     if(!peers.length) return "";
-    return '<div class="pl-eyebrow">В других банках</div><ul class="pl-peers">'+peers.map(([b,o])=>{
-      const r=reward(o), details=terms(o), picked=b.selected.includes(key(o.category))||o.automatic;
-      return '<li><div><b>'+e(b.name)+'</b><strong>'+e(r.rate)+'</strong><span>'+e(r.unit)+(picked?' · уже в плане':'')+'</span></div>'+
-        (details.length?'<details><summary>Условия</summary><ul>'+details.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'')+'</li>';
+    const sorted=[...peers].sort((a,b)=>Number(pickedStates(b).length>0)-Number(pickedStates(a).length>0));
+    return '<div class="pl-eyebrow">В других банках</div><ul class="pl-peers">'+sorted.map(p=>{
+      const offer=p.offer, actual=p.actual, bank=p.bank;
+      const same=offer&&actual&&reward(actual).rate===reward(offer).rate&&actual.reward_type===offer.reward_type;
+      const show=(o,status)=>{const r=reward(o), details=terms(o), dual=status!=="Подтверждено"&&dualRates(bank,o);
+        return '<div><b>'+e(bank.name)+'</b><strong>'+e(dual?compactRate(o,bank):r.rate)+'</strong><span>'+(dual?e(modeHint(bank,o)):e(r.unit))+' · '+status+'</span></div>'+
+          (p.match.partial?'<p class="pl-peer-match">'+e(o.category)+' · пересечение: '+e(p.match.parts.join(", "))+'</p>':'')+
+          (details.length?'<details><summary>Условия · '+status+'</summary><ul>'+details.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'');
+      };
+      return '<li>'+ (actual?show(actual,"Подтверждено"):"")+
+        (offer&&(!same||!actual||dualRates(bank,offer)) ? show(offer,p.chosen?"В плане":offer.automatic?"Автоматически":"Доступно"):"")+'</li>';
     }).join("")+'</ul><p class="pl-footnote">Баллы разных программ и рубли могут отличаться по ценности.</p>';
   }
+
   function offerRow(b,o,i,common) {
     const marked=o.automatic||b.selected.includes(key(o.category)), full=b.slots!==null&&b.selected.length>=b.slots;
-    const peers=links(b,o), detail=terms(o).filter(t=>!common.includes(t)), open=expanded===i, r=reward(o);
-    const more=peers.length ? count(peers.length,"банк","банка","банков") : "";
+    const peers=links(b,o), detail=terms(o).filter(t=>!common.includes(t)), open=expanded===i;
+    const nPeers=new Set(peers.map(p=>p.bank.slug)).size;
+    const more=nPeers ? count(nPeers,"банк","банка","банков") : "";
     const caption=peers.length ? "Ещё "+more : "Условия";
     return '<div class="pl-offer'+(marked?' is-picked':'')+'"><div class="pl-offer-line"><label class="pl-pick">'+
       '<input data-pick="'+i+'" type="checkbox" '+(marked?'checked ':'')+(o.automatic||full&&!marked?'disabled ':'')+'>'+
-      '<span class="pl-category">'+e(o.category)+(o.automatic?'<small>Автоматически · без места</small>':'')+'</span>'+
-      '<span class="pl-amount"><strong>'+e(r.rate)+'</strong><small>'+e(r.unit)+'</small></span></label>'+
+      '<span class="pl-category">'+e(o.category)+(o.automatic?'<small>Автоматически · без места</small>':'')+pickedPreview(peers)+'</span>'+
+      amount(b,o)+'</label>'+
       (peers.length||detail.length?'<button type="button" class="pl-disclose" data-details="'+i+'" aria-expanded="'+open+'" aria-controls="pl-extra-'+i+'" aria-label="'+e(caption+' · '+o.category)+'"><span>'+e(caption)+'</span><i aria-hidden="true"></i></button>':'')+'</div>'+
       (peers.length||detail.length?'<div class="pl-detail-body" id="pl-extra-'+i+'"'+(open?'':' hidden')+'>'+
         (detail.length?'<div class="pl-eyebrow">Условия категории</div><ul class="pl-terms">'+detail.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul>':'')+
@@ -65,7 +226,7 @@
     return '<article class="pl-bank" data-bank="'+e(b.slug)+'"><div class="pl-bank-heading"><div><div class="pl-eyebrow">Категории банка</div><h3>'+e(b.name)+'</h3></div>'+
       '<div class="pl-slot"><b>'+b.selected.length+' из '+(b.slots===null?'?':b.slots)+'</b><small>'+(b.slots===null?'лимит неизвестен':'выбрано')+'</small></div></div>'+
       '<div class="pl-meta"><span>'+count(b.offers.length,"предложение","предложения","предложений")+' · '+(b.pool_complete?'полный список':'список неполный')+'</span></div>'+
-      (common.length?'<details class="pl-common"><summary>Общие условия банка</summary><ul>'+common.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'')+
+      modeRow(b)+(common.length?'<details class="pl-common"><summary>Общие условия банка</summary><ul>'+common.map(t=>'<li>'+e(t)+'</li>').join("")+'</ul></details>':'')+
       '<div class="pl-rows">'+b.offers.map((o,i)=>offerRow(b,o,i,common)).join("")+'</div>'+
       (!b.offers.length?'<p class="pl-empty">Предложений пока нет. Их можно добавить вручную.</p>':'')+
       '<footer class="pl-bank-footer"><div class="pl-actual"><small>В приложении банка</small><span>'+e(acknowledged)+'</span></div>'+
@@ -119,7 +280,8 @@
     box.innerHTML='<div class="pl-shell">'+heading(b,"Что подключил банк?")+
       '<p>Сверьте с банковским приложением. Если банк принял другие категории, отметьте их здесь. Сам черновик не изменится.</p>'+
       (b.slots === null ? '<p>Банк не сообщил лимит мест. Подтверждайте только то, что видно в приложении.</p>':'')+
-      '<form id="plConfirm">'+b.offers.map((o,i)=>'<label class="pl-check"><input data-actual="'+i+'" type="checkbox" '+(marked.includes(key(o.category))?'checked':'')+'> '+e(o.category)+' · '+escRate(o)+'</label>').join("")+
+      (b.offers.some(o=>dualRates(b,o)&&(!o.cashback||o.reward_type==="unknown"))?'<p>У Wildberries несколько способов начисления. Для подтверждения категории укажите фактическую ставку и режим в редакторе предложений.</p>':'')+
+      '<form id="plConfirm">'+b.offers.map((o,i)=>'<label class="pl-check"><input data-actual="'+i+'" type="checkbox" '+(marked.includes(key(o.category))?'checked':'')+'> '+e(o.category)+' · '+(dualRates(b,o)?e(compactRate(o,b))+' ('+e(modeHint(b,o))+')':escRate(o))+'</label>').join("")+
       '<label class="pl-check pl-warn"><input id="plManual" type="checkbox" required> Я проверил фактический выбор в приложении банка</label>'+
       '<button type="submit">Подтвердить этот банк</button></form></div>';
   }
@@ -166,6 +328,13 @@
     if(go){
       activeSlug=go.dataset.go; expanded=null; notice=""; render(); box.scrollTop=0;
       box.querySelector('[data-go][aria-pressed="true"]')?.focus({preventScroll:true}); return;
+    }
+    const wb=ev.target.closest("[data-wb-mode]");
+    if(wb){
+      const b=banks.find(x=>x.slug===wb.closest("[data-bank]").dataset.bank);
+      const mode=wb.dataset.wbMode;
+      if(b?.slug==="wildberries-bank"&&modeName[mode]&&wbDraftMode(b)?.mode!==mode) guarded(()=>setWbDraftMode(b,mode));
+      return;
     }
     const more=ev.target.closest("[data-details]");
     if(more){
