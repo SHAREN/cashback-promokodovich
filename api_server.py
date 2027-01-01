@@ -20,13 +20,13 @@ import planner
 from flask import Flask, jsonify, make_response, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "hermes"))
-import cashback_promokodovich as catalog  # noqa: E402
+from cashback_service import catalog
+from cashback_service.notifications import send_otp_telegram
+from cashback_service.validation import limit_string, normal_entries
 
 AUTH_PATH = Path(catalog.setting(
     "CASHBACK_AUTH_FILE",
-    str(catalog.HOME / "cashback-promokodovich" / "web_edit_auth.json"),
+    str(catalog.STATE_DIR / "web_edit_auth.json"),
 ))
 PORT = int(catalog.setting("CASHBACK_API_PORT", "18817"))
 COOKIE = "cashback_edit"
@@ -54,30 +54,6 @@ def otp_digest(person: str, code: str) -> str:
     return hashlib.sha256(f"cashback-otp:{person}:{code}:{secret}".encode()).hexdigest()
 
 
-def send_otp_telegram(person: str, code: str) -> None:
-    """Use the existing Hermes Telegram transport, never the LLM or reminder queue."""
-    helper_root = str(catalog.HELPER_ROOT)
-    if helper_root not in sys.path:
-        sys.path.insert(0, helper_root)
-    from people_reminders import resolve_person, send_telegram
-
-    labels = {key: (name, hermes_key) for key, name, hermes_key in catalog.SEED_PROFILES}
-    if person not in labels:
-        raise ValueError("Профиль не найден")
-    name, expected_hermes_key = labels[person]
-    resolved, recipient = resolve_person(name)
-    if resolved != expected_hermes_key:
-        raise RuntimeError("Telegram-получатель не соответствует профилю")
-    target = recipient.get("telegram_target")
-    if not target or not str(target).startswith("telegram:"):
-        raise RuntimeError("У профиля не настроен Telegram")
-    message = (
-        "Код входа в «Кэшбэк Промокодович»\n"
-        f"{code}\n\n"
-        "Одноразовый код для редактирования. Действует 10 минут. "
-        "Никому не пересылайте. Если не запрашивали код — проигнорируйте сообщение."
-    )
-    send_telegram(str(target), message)
 
 
 def create_auth_file(path: Path | None = None) -> dict[str, str]:
@@ -141,41 +117,6 @@ def valid_month(value: str) -> str:
     return value
 
 
-def limit_string(raw: object, field: str, maxlen: int) -> str:
-    value = str(raw if raw is not None else "").strip()
-    if len(value) > maxlen:
-        raise ValueError(f"Поле «{field}» слишком длинное")
-    return value
-
-
-def normal_entries(items: object) -> list[dict]:
-    if not isinstance(items, list) or len(items) > 40:
-        raise ValueError("Допустимо до 40 категорий на банк")
-    clean = []
-    seen = set()
-    for item in items:
-        if not isinstance(item, dict):
-            raise ValueError("Некорректная категория")
-        category = limit_string(item.get("category"), "Категория", 100)
-        cashback = limit_string(item.get("cashback"), "Процент", 24)
-        if not category or not cashback:
-            raise ValueError("Категория и процент обязательны")
-        match = re.fullmatch(r"([0-9]{1,3}(?:[.,][0-9]{1,2})?)\s*%?", cashback)
-        if not match or float(match.group(1).replace(",", ".")) > 100:
-            raise ValueError(f"Укажите процент от 0 до 100: {category}")
-        cashback = f"{match.group(1).replace('.', ',')}%"
-        key = catalog.norm(category)
-        if key in seen:
-            raise ValueError(f"Повторяется категория: {category}")
-        seen.add(key)
-        clean.append({
-            "category": category,
-            "cashback": cashback,
-            "limit": limit_string(item.get("limit", item.get("limit_text")), "Лимит", 160),
-            "conditions": limit_string(item.get("conditions"), "Условия", 250),
-            "note": limit_string(item.get("note"), "Примечание", 250),
-        })
-    return clean
 
 
 def connect():

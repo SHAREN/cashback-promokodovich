@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "oidc-provider": "9.16.4"
+  },
+  "name": "cashback-private-oidc",
+  "private": true
+}

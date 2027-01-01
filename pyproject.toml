@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cashback-promokodovich-core"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["tzdata>=2025.1; sys_platform == 'win32'"]
+
+[tool.setuptools]
+packages = ["cashback_service"]

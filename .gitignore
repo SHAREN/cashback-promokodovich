@@ -23,3 +23,12 @@ web_edit_auth.json
 cashback-profiles.json
 
 runtime-config.json
+
+.venv/
+*.egg-info/
+*.sqlite3-wal
+*.sqlite3-shm
+mcp-private.json
+node_modules/
+build/
+dist/
