@@ -75,7 +75,7 @@
     const cashback = String(entry.cashback || "").trim().replace(/%/g, "").trim().replace(".", ",");
     const limit = entry.limit ?? entry.limit_text ?? "";
     const hasDetails = Boolean(limit || entry.conditions || entry.note);
-    return '<div class="category-edit-row">' +
+    return '<div class="category-edit-row" data-reward="'+esc(entry.reward_type || "")+'">' +
       '<div class="category-edit-main"><label>Категория<input data-field="category" maxlength="100" required placeholder="Аптеки" value="'+esc(entry.category)+'"></label>' +
       '<label>Кэшбэк, %<span class="editor-rate-wrap"><input data-field="cashback" inputmode="decimal" maxlength="6" pattern="[0-9]{1,3}([.,][0-9]{1,2})?" required placeholder="3" value="'+esc(cashback)+'"><span aria-hidden="true">%</span></span></label>' +
       '<button type="button" class="remove-row" aria-label="Удалить категорию">✕</button></div>' +
@@ -93,7 +93,12 @@
     const {person,month,data} = ctx();
     await requireLogin(person, async () => {
       const catalog = await request("catalog");
-      const existing = (data?.profiles || []).find(p => p.key === person)?.banks || [];
+      const fresh = await request("editor-state?month=" + encodeURIComponent(month));
+      const existing = fresh.banks;
+      if (bank) {
+        bank = existing.find(b => b.slug === bank.slug);
+        if (!bank) throw new Error("Список банков изменился. Обновите страницу");
+      }
       const isEdit = !!bank;
       const options = catalog.banks.map(item => '<option value="'+esc(item.slug)+'"'+(bank?.slug === item.slug ? " selected" : "")+'>'+esc(item.name)+'</option>').join("");
       const title = isEdit ? "Изменить категории" : "Добавить банк и категории";
@@ -126,6 +131,8 @@
           name.hidden = !!match;
           name.required = !match;
           name.value = match?.name || "";
+          const prior = existing.find(x => x.slug === selector.value);
+          if (prior?.entries.length) { editBank(prior).catch(fail); return; }
           if (match) reward.value = match.reward_type;
           reward.disabled = false;
         };
@@ -140,12 +147,12 @@
           return;
         }
         const entries = Array.from(dialog.querySelectorAll(".category-edit-row")).map(row => {
-          const fields = {};
+          const fields = row.dataset.reward ? {reward_type:row.dataset.reward} : {};
           row.querySelectorAll("[data-field]").forEach(input => { fields[input.dataset.field] = input.value.trim(); });
           return fields;
         }).filter(entry => Object.values(entry).some(Boolean));
         if (!entries.length) { note("Добавьте хотя бы одну категорию"); return; }
-        const payload = {month,bank_slug:bankSlug,bank_name:bankName,
+        const payload = {month,bank_slug:bankSlug,bank_name:bankName,actual_revision:bank?.actual_revision || "new",
           reward_type:reward.value,complete:dialog.querySelector("#completeSet").checked,entries};
         try {
           await request("save","POST",payload);
@@ -201,6 +208,13 @@
     show(head("Редактор")+'<div class="editor-error" role="alert">'+esc(err.message || String(err))+'</div>');
   }
 
+  document.getElementById("openPlanner").addEventListener("click", () => {
+    const {person, month} = ctx();
+    requireLogin(person, () => {
+      if (dialog.open) dialog.close();
+      return window.CashbackPlanner.open({request, month, person, zone:ctx().data?.calendar_timezone, reload: () => app().reload()});
+    }).catch(showError);
+  });
   document.getElementById("toggleEdit").addEventListener("click", () => {
     if (ctx().editing) {
       app().setEditing(false);

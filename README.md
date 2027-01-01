@@ -21,6 +21,8 @@
 - SQLite: `~/.hermes/cashback-promokodovich/cashback.sqlite3`
 - Skill: `~/.hermes/skills/cashback-promokodovich/SKILL.md`
 
+[План выбора по всем банкам](docs/CATEGORY_PLANNER.md): сравнение предложений, черновик и ручное подтверждение.
+
 Веб-часть развёрнута в:
 
 - `/var/www/example/cashback/`

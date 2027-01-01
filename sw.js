@@ -1,10 +1,11 @@
-const CACHE = "cashback-promokodovich-v18";
+const CACHE = "cashback-promokodovich-v19";
 const SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./editor.js",
+  "./planner.js",
   "./manifest.json",
   "./brand-mascot-v3.png",
   "./app-icon-192-v3.png",

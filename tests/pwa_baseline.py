@@ -26,11 +26,13 @@ with tempfile.TemporaryDirectory() as td, closing(catalog.connect(Path(td)/"fixt
                 body=json.dumps(payload,ensure_ascii=False).encode("utf-8");mime="application/json"
             elif path=="/cashback/api/session":
                 body=b'{"authenticated":true,"person":"primary"}';mime="application/json"
+            elif path=="/cashback/api/editor-state":
+                body=json.dumps({"banks":payload["profiles"][0]["banks"]},ensure_ascii=False).encode("utf-8");mime="application/json"
             elif path=="/cashback/api/catalog":
                 body=json.dumps(bank_catalog).encode("utf-8");mime="application/json"
             elif path.startswith("/cashback/"):
                 name=path.removeprefix("/cashback/") or "index.html"
-                allowed={"index.html","styles.css","app.js","editor.js","manifest.json","sw.js","brand-mascot-v3.png","app-icon-192-v3.png","app-icon-512-v3.png"}
+                allowed={"index.html","styles.css","app.js","editor.js","planner.js","manifest.json","sw.js","brand-mascot-v3.png","app-icon-192-v3.png","app-icon-512-v3.png"}
                 if name not in allowed and not (name.startswith("assets/banks/") and name.count("/")==2 and name.endswith(".png") and ".." not in name):
                     self.send_error(404);return
                 asset=ROOT/name
