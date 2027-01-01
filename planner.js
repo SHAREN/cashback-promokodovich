@@ -311,7 +311,7 @@
       '<button type="button" data-do="edit">Изменить предложения и места</button></div></footer></article>';
   }
   function render() {
-    editing=confirming=null;
+    markEditorDirty(false);editorBaseline=editorReturnFocus=null;editing=confirming=null;
     const b=banks.find(x=>x.slug===activeSlug)||banks.find(x=>x.offers.length)||banks[0];
     activeSlug=b?.slug??null;
     box.innerHTML='<div class="pl-shell pl-work"><header class="pl-head"><div><div class="pl-eyebrow">Промокодович</div><h2>План выбора</h2></div>'+
@@ -327,17 +327,56 @@
     box.querySelector("#plMode").value=when();
   }
 
-  function input(k,label,v,max) {
-    return '<label>'+label+'<input data-f="'+k+'" maxlength="'+max+'" value="'+e(v)+'"></label>';
+  let editorBaseline = null, editorDirty = false, editorReturnFocus = null;
+  function beforeEditorUnload(ev) { ev.preventDefault(); ev.returnValue=""; }
+  function markEditorDirty(dirty) {
+    if(dirty!==editorDirty){
+      editorDirty=dirty;
+      if(dirty) window.addEventListener("beforeunload",beforeEditorUnload);
+      else window.removeEventListener("beforeunload",beforeEditorUnload);
+    }
+    const el=box.querySelector("#plEditorDirty");
+    if(el){el.textContent=dirty?"Есть несохранённые изменения":"Нет изменений";el.classList.toggle("dirty",dirty);}
   }
-  function offerFields(o,b) {
-    const u = o.reward_type ?? b.reward_type;
-    return '<fieldset class="pl-row"><legend>Предложение</legend>'+input("category","Категория",o.category,100)+
-      input("cashback","Процент (пусто, если неизвестен)",String(o.cashback||"").replace("%",""),6)+
-      '<label>Начисление<select data-f="reward_type">'+Object.entries(money).map(([v,t])=>'<option value="'+v+'" '+(u===v?'selected':'')+'>'+t+'</option>').join("")+'</select></label>'+
-      input("limit","Лимит вознаграждения",o.limit,160)+input("conditions","Существенные условия",o.conditions,250)+input("note","Примечание",o.note,250)+
-      '<label class="pl-check"><input data-f="automatic" type="checkbox" '+(o.automatic?'checked ':'')+(when()==="week"?'disabled':'')+'> Автоматическая / обязательная</label>'+
-      '<button type="button" data-do="delete">Убрать предложение</button></fieldset>';
+  function editorValues() {
+    return {slots:box.querySelector("#plSlots").value,
+      pool_complete:box.querySelector("#plComplete").checked,
+      offers:[...box.querySelectorAll(".pl-row")].map(rowData)};
+  }
+  function rowData(row) {
+    return Object.fromEntries([...row.querySelectorAll("[data-f]")].map(i=>[i.dataset.f,i.type==="checkbox"?i.checked:i.value.trim()]));
+  }
+  function rowSummary(o,b,original="") {
+    const raw=String(o.cashback||"").trim(), shown={...o,cashback:raw&&/^[0-9]+(?:[.,][0-9]+)?$/.test(raw)?raw+"%":raw};
+    const tags=[b.selected.includes(original)?"В плане":"",o.automatic?"Авто":"",o.limit||o.limit_text?"Лимит":"",o.conditions?"Условия":"",o.note?"Заметка":""].filter(Boolean);
+    return '<span class="pl-edit-category"><strong>'+e(o.category||"Новая категория")+'</strong><small>'+e(tags.join(" · ")||"Без дополнительных условий")+'</small></span>'+
+      amount(b,shown)+'<span class="pl-edit-chevron" aria-hidden="true"></span>';
+  }
+  function refreshEditor(row) {
+    if(!editing||!box.querySelector("#plForm")) return;
+    if(row)row.querySelector("summary").innerHTML=rowSummary(rowData(row),editing,row.dataset.original);
+    box.querySelector("#plEditEmpty").hidden=box.querySelectorAll(".pl-row").length>0;
+    box.querySelector("#plEditCount").textContent=box.querySelectorAll(".pl-row").length;
+    markEditorDirty(JSON.stringify(editorValues())!==editorBaseline);
+  }
+  function input(k,label,v,max,opts="") {
+    return '<label>'+label+'<input data-f="'+k+'" maxlength="'+max+'" value="'+e(v)+'" '+opts+'></label>';
+  }
+  function textarea(k,label,v,max,rows=3) {
+    return '<label>'+label+'<textarea data-f="'+k+'" rows="'+rows+'" maxlength="'+max+'">'+e(v)+'</textarea></label>';
+  }
+  function offerFields(o,b,open=false) {
+    const u=o.reward_type ?? b.reward_type ?? "unknown", original=o.category?key(o.category):"";
+    const picked=b.selected.includes(original);
+    return '<details class="pl-row pl-edit-row" data-original="'+e(original)+'"'+(open?' open':'')+'><summary class="pl-edit-summary">'+rowSummary({...o,reward_type:u},b,original)+'</summary>'+
+      '<div class="pl-edit-fields">'+
+      input("category","Категория",o.category,100)+
+      '<div class="pl-edit-rate">'+input("cashback","Процент, %",String(o.cashback||"").replace("%",""),6,'inputmode="decimal" placeholder="Неизвестен"')+
+      '<label>Начисление<select data-f="reward_type">'+Object.entries(money).map(([v,t])=>'<option value="'+v+'" '+(u===v?'selected':'')+'>'+t+'</option>').join("")+'</select></label></div>'+
+      textarea("limit","Лимит вознаграждения",o.limit??o.limit_text,160,2)+textarea("conditions","Условия",o.conditions,250)+textarea("note","Примечание",o.note,250)+
+      '<label class="pl-edit-auto"><input data-f="automatic" type="checkbox" '+(o.automatic?'checked ':'')+(when()==="week"?'disabled':'')+'> Автоматическая категория <small>Без места в плане</small></label>'+
+      (picked?'<p class="pl-edit-picked">Категория уже отмечена в плане. Ставку и условия можно править, но для переименования или удаления сначала снимите отметку в плане.</p>':'')+
+      '<p class="pl-row-error" role="alert"></p><button class="pl-edit-delete" type="button" data-do="delete">Убрать предложение</button></div></details>';
   }
   function heading(b,title) {
     return '<header class="pl-head"><div><small>'+e(period)+' · '+e(b.name)+'</small><h2>'+title+'</h2></div>'+
@@ -345,12 +384,38 @@
   }
   function edit(b) {
     editing=b; confirming=null;
-    box.innerHTML='<div class="pl-shell">'+heading(b,"Предложения банка")+'<form id="plForm"><div class="pl-period">'+
-      '<label>Количество мест<input id="plSlots" type="number" min="0" max="40" step="1" placeholder="Неизвестно" value="'+e(b.slots)+'" '+(when()==="week"?'readonly':'')+'></label>'+
-      '<label class="pl-check"><input id="plComplete" type="checkbox" '+(b.pool_complete?'checked':'')+'> Это полный список предложений</label></div>'+
-      '<div id="plRows">'+(b.offers.length?b.offers:[{}]).map(o=>offerFields(o,b)).join("")+'</div>'+
-      '<div class="pl-actions"><button type="button" data-do="add">+ Предложение</button><button type="submit">Сохранить предложения</button></div></form></div>';
+    box.innerHTML='<div class="pl-shell pl-edit-shell">'+heading(b,"Предложения банка")+'<form id="plForm">'+
+      '<section class="pl-editor-meta"><label>Доступно мест<input id="plSlots" type="number" inputmode="numeric" min="0" max="40" step="1" placeholder="Неизвестно" value="'+e(b.slots)+'" '+(when()==="week"?'readonly':'')+'></label>'+
+      '<label class="pl-editor-complete"><input id="plComplete" type="checkbox" '+(b.pool_complete?'checked':'')+'><span>Полный список<small>Все предложения внесены</small></span></label></section>'+
+      '<div class="pl-editor-list-head"><h3>Категории · <span id="plEditCount">'+b.offers.length+'</span></h3><span>Нажмите для редактирования</span></div>'+
+      '<div id="plRows">'+(b.offers.length?b.offers.map(o=>offerFields(o,b)).join(""):offerFields({},b,true))+'</div>'+
+      '<p id="plEditEmpty" hidden>Предложений пока нет. Нажмите «+ Предложение».</p>'+
+      '<footer class="pl-edit-footer"><p id="plEditorError" role="alert"></p>'+
+      '<div id="plDiscard" hidden role="alert"><p>Несохранённые изменения будут потеряны.</p><div><button type="button" data-do="keep-editing">Продолжить редактирование</button><button type="button" data-do="discard">Отменить изменения</button></div></div>'+
+      '<div class="pl-edit-tools"><span id="plEditorDirty" role="status">Нет изменений</span><button type="button" data-do="add">+ Предложение</button></div>'+
+      '<div class="pl-edit-actions"><button type="button" data-do="back">Отмена</button><button class="pl-edit-save" type="submit">Сохранить предложения</button></div></footer></form></div>';
+    editorBaseline=JSON.stringify(editorValues());
+    refreshEditor();
   }
+  function leaveEditor(discard=false) {
+    if(editing&&editorDirty&&!discard) {
+      const prompt=box.querySelector("#plDiscard");editorReturnFocus=document.activeElement;prompt.hidden=false;prompt.querySelector("[data-do=keep-editing]").focus();
+      return;
+    }
+    render();box.scrollTop=0;
+  }
+  function openEditRow(row) {
+    for(const other of box.querySelectorAll(".pl-edit-row[open]"))if(other!==row)other.open=false;
+    row.open=true;
+  }
+  function editorError(message,row=null,field=null) {
+    if(row){
+      openEditRow(row);row.querySelector(".pl-row-error").textContent=message;
+      row.querySelector(field||"summary").focus();
+    }
+    const error=box.querySelector("#plEditorError");error.textContent=message;
+  }
+
   function review(b) {
     confirming=b; editing=null;
     const marked = b.confirmed ? allActual(b) : [...b.selected,...b.offers.filter(o=>o.automatic).map(o=>key(o.category))];
@@ -362,7 +427,10 @@
       '<label class="pl-check pl-warn"><input id="plManual" type="checkbox" required> Я проверил фактический выбор в приложении банка</label>'+
       '<button type="submit">Подтвердить этот банк</button></form></div>';
   }
-  function feedback(s) { const el=box.querySelector(".pl-message"); if(el) {el.classList.remove("pl-sr");el.textContent=s; el.scrollIntoView({block:"center"});} }
+  function feedback(s) {
+    const el=box.querySelector(editing?"#plEditorError":".pl-message");
+    if(el) {el.classList.remove("pl-sr");el.textContent=s; el.scrollIntoView({block:"nearest"});}
+  }
   async function load(next) {
     const v=++generation;
     const r=await api("planner?period="+encodeURIComponent(next)+"&profile="+encodeURIComponent(profile));
@@ -385,7 +453,16 @@
     try{await fn();}catch(err){feedback(err.message+" Если данные изменились, закройте и снова откройте план.");}
     finally{busy=false; box.inert=false; if(pick!==undefined) box.querySelector('[data-pick="'+pick+'"]')?.focus({preventScroll:true});}
   }
+  box.addEventListener("toggle",ev=>{
+    if(editing&&ev.target.matches(".pl-edit-row")&&ev.target.open) openEditRow(ev.target);
+  },true);
   box.addEventListener("input", ev=>{
+    if(editing&&ev.target.closest("#plForm")){
+      const row=ev.target.closest(".pl-edit-row");
+      if(row)row.querySelector(".pl-row-error").textContent="";
+      box.querySelector("#plEditorError").textContent="";
+      refreshEditor(row);
+    }
     if(ev.target.id==="plQuickSlots"){
       const err=box.querySelector(".pl-slot-error");
       if(err) err.textContent="";
@@ -393,6 +470,7 @@
   });
   box.addEventListener("change", ev=>{
     const t=ev.target;
+    if(editing&&t.closest("#plForm")){refreshEditor(t.closest(".pl-edit-row"));return;}
     if(t.id==="plMode") {
       const now = new Date().toLocaleDateString("sv-SE",{timeZone:zone || "UTC"});
       const basis = month===now.slice(0,7) ? now : month+"-01";
@@ -431,9 +509,24 @@
     const t=ev.target.closest("[data-do]"); if(!t) return;
     const op=t.dataset.do;
     if(op==="close"){box.close();return;}
-    if(op==="back"){render(); box.scrollTop=0; return;}
-    if(op==="add"){box.querySelector("#plRows").insertAdjacentHTML("beforeend",offerFields({},editing));return;}
-    if(op==="delete"){t.closest(".pl-row").remove();return;}
+    if(op==="back"){leaveEditor();return;}
+    if(op==="keep-editing"){
+      box.querySelector("#plDiscard").hidden=true;if(editorReturnFocus?.isConnected)editorReturnFocus.focus({preventScroll:true});return;
+    }
+    if(op==="discard"){leaveEditor(true);return;}
+    if(op==="add"){
+      if(box.querySelectorAll(".pl-row").length>=40){editorError("Допустимо до 40 предложений.");return;}
+      box.querySelector("#plRows").insertAdjacentHTML("beforeend",offerFields({},editing,true));
+      const row=box.querySelector(".pl-row:last-child");openEditRow(row);refreshEditor(row);
+      row.querySelector("[data-f=category]").focus();return;
+    }
+    if(op==="delete"){
+      const row=t.closest(".pl-row");
+      if(editing.selected.includes(row.dataset.original)){
+        editorError("Эта категория отмечена в плане. Сначала снимите отметку в плане.",row);return;
+      }
+      row.remove();refreshEditor();return;
+    }
     const b=banks.find(x=>x.slug===t.closest("[data-bank]")?.dataset.bank);
     if(op==="slots"||op==="cancel-slots"){
       if(!b||when()==="week") return;
@@ -460,17 +553,34 @@
       guarded(()=>saveSlots(b,slots));return;
     }
     if(ev.target.id==="plForm") {
-      const b=editing, v=box.querySelector("#plSlots").value;
-      const offers=[...box.querySelectorAll(".pl-row")].map(r=>Object.fromEntries([...r.querySelectorAll("[data-f]")].map(i=>[i.dataset.f,i.type==="checkbox"?i.checked:i.value.trim()])));
-      const keys=offers.filter(o=>!o.automatic).map(o=>key(o.category));
-      guarded(()=>persist(b,"draft",{offers,selected:b.selected.filter(k=>keys.includes(k)),slots:v===""?null:Number(v),pool_complete:box.querySelector("#plComplete").checked}));
+      const b=editing, draft=editorValues();
+      const slots=draft.slots===""?null:Number(draft.slots), rows=[...box.querySelectorAll(".pl-row")], seen=new Set();
+      for(const [i,o] of draft.offers.entries()){
+        const k=key(o.category);
+        if(!k){editorError("Введите название категории.",rows[i],"[data-f=category]");return;}
+        if(seen.has(k)){editorError("Название категории уже используется.",rows[i],"[data-f=category]");return;}
+        if(o.cashback&&(!/^[0-9]{1,3}(?:[.,][0-9]{1,2})?\s*%?$/.test(o.cashback)||Number(o.cashback.replace("%","").replace(",","."))>100)){
+          editorError("Введите процент от 0 до 100 или оставьте поле пустым.",rows[i],"[data-f=cashback]");return;
+        }
+        seen.add(k);
+      }
+      const manual=new Set(draft.offers.filter(o=>!o.automatic).map(o=>key(o.category)));
+      if(b.selected.some(k=>!manual.has(k))){
+        editorError("Выбранные категории нельзя убрать, переименовать или сделать автоматическими. Сначала снимите соответствующие отметки в плане.");return;
+      }
+      if(slots!==null&&slots<b.selected.length){editorError("Лимит меньше числа выбранных категорий. Сначала снимите лишние отметки в плане.");return;}
+      if(!editorDirty){leaveEditor(true);return;}
+      guarded(()=>persist(b,"draft",{offers:draft.offers,selected:b.selected,slots,pool_complete:draft.pool_complete}));
     } else if(ev.target.id==="plConfirm"){
       const b=confirming;
       const actual=[...box.querySelectorAll("[data-actual]:checked")].map(i=>b.offers[Number(i.dataset.actual)].category);
       guarded(()=>persist(b,"confirm",{actual,manually_confirmed:box.querySelector("#plManual").checked}));
     }
   });
-  box.addEventListener("close",()=>{ generation++; banks=[]; slotEditing=false; expanded=activeSlug=editing=confirming=null; box.replaceChildren(); });
+  box.addEventListener("cancel",ev=>{
+    if(editing){ev.preventDefault();if(!busy)leaveEditor();}
+  });
+  box.addEventListener("close",()=>{ markEditorDirty(false);editorBaseline=editorReturnFocus=null; generation++; banks=[]; slotEditing=false; expanded=activeSlug=editing=confirming=null; box.replaceChildren(); });
   window.CashbackPlanner={async open(args){api=args.request; dashboard=args.reload; month=args.month; profile=args.person; zone=args.zone;
     await load(month); if(!box.open) box.showModal();
   }};
